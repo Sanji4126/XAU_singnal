@@ -1,0 +1,13 @@
+{
+  "name": "xau-signals",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Real-time XAUUSD trading signal system (alerts only, no execution)",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test tests/*.test.ts",
+    "backtest": "node src/backtest.ts"
+  }
+}

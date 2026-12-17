@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: xau-signals
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    envVars:
+      - key: FEED
+        value: spot
+      - key: BROKER_SYMBOL
+        value: XAUUSDc
+      - key: ACCOUNT_BALANCE
+        value: "10"
+      - key: RISK_PCT
+        value: "1"
+      - key: CONTRACT_SIZE
+        value: "1"
+      - key: POINT_SIZE
+        value: "0.01"
+      - key: SETUP_ASIAN_SWEEP
+        value: "false"
+      - key: SETUP_ASIA_PULLBACK
+        value: "false"
+      - key: SETUP_PDH_PDL_SWEEP
+        value: "false"
+      - key: SETUP_VWAP_PULLBACK
+        value: "false"
+      - key: SETUP_NY_ORB
+        value: "true"
+      - key: SETUP_EMA_SCALP
+        value: "true"
+      - key: GATEKEEPER_BLOCK_SKIP
+        value: "true"
+      - key: TELEGRAM_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: PUBLIC_URL
+        sync: false

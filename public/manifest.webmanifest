@@ -1,0 +1,16 @@
+{
+  "name": "XAUUSD Signals",
+  "short_name": "XAU Signals",
+  "description": "Mobile-first XAUUSD day-trading signal copilot for MT5",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='36' fill='%230b0e14'/%3E%3Cpath d='M96 28L152 96L96 164L40 96Z' fill='%23f5c542'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    }
+  ]
+}

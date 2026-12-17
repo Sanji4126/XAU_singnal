@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+logs
+tests
+calendar-cache.json
+node_modules
+*.log
+*.bat

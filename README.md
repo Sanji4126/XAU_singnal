@@ -1,0 +1,106 @@
+# XAUUSD Signals (Mobile Copilot for MT5)
+
+Real-time gold (**XAUUSD**) day-trading **signal copilot** built for traders executing manually on **MT5 Mobile**.
+Zero npm dependencies, Node 24+ native TypeScript.
+
+> ⚠️ **Signals only, not financial advice.** No orders are ever placed automatically. Always verify the live price and spread on your MT5 chart before entering.
+
+---
+
+## Quick Start
+
+```bash
+cp .env.example .env   # optional — works out of the box with FEED=spot
+node src/main.ts
+```
+
+On startup, the console prints both your local URL and your Wi-Fi LAN URL(s), for example:
+```text
+Dashboard (local): http://localhost:3000
+Dashboard (LAN):   http://192.168.1.25:3000
+```
+
+## Opening on Your Phone (Same Wi-Fi)
+
+1. Make sure your phone and computer are on the **same Wi-Fi** network.
+2. Open the printed **LAN URL** (e.g. `http://192.168.1.25:3000`) in Safari (iOS) or Chrome (Android).
+3. **Add to Home Screen** (PWA manifest included) for a full-screen app feel.
+4. When a signal arrives, tap **Entry**, **SL**, **TP1**, **TP2**, or **Lots** to copy the exact number into MT5 Mobile.
+
+*(If your OS firewall prompts on first run, allow Node on your private/home network.)*
+
+---
+
+## Telegram Bot Setup (Recommended for Phone Alerts)
+
+1. Open [@BotFather](https://t.me/BotFather) on Telegram, send `/newbot`, and copy the bot token.
+2. Open your new bot and send it one message (e.g. `hi`).
+3. Visit `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in a browser and copy your `chat.id`.
+4. Add `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` (and optionally `PUBLIC_URL=http://<YOUR_LAN_IP>:3000`) to `.env`, then restart.
+
+### Telegram Features
+- **MT5-ready signal cards**: Entry, SL (with points), TP1 (close 50% & move SL to BE), TP2, Lots, Risk $, R:R, Regime, DXY verdict, Expiry, and Warnings.
+- **Live trade updates**: Automatic messages when virtual tracking hits `TP1`, `TP2`, `SL`, `BE`, or `EXPIRED`.
+- **Bot commands**:
+  - `/status` — live price, feed, session, regime, news lock/next event, daily risk, latest signal
+  - `/last` — full card for the most recent signal
+  - `/help` — command list
+
+---
+
+## Price Feeds & Accuracy vs MT5 Broker
+
+| `FEED` | Source | Accuracy vs MT5 | Notes |
+|---|---|---|---|
+| `spot` *(default)* | `gold-api.com` + basis-adjusted Yahoo `GC=F` history | Close to spot XAUUSD | Free, no key. Spread is unknown (`n/a`). |
+| `oanda` | OANDA v20 streaming (`XAU_USD`) | Very close + **real bid/ask spread** | Requires `OANDA_API_KEY` & `OANDA_ACCOUNT_ID`. Enables `MAX_SPREAD_USD` guard. |
+| `yahoo` | Yahoo `GC=F` (COMEX Futures) | **~$5–15 above spot** | Dashboard shows an amber warning banner. |
+| `sim` | Built-in simulator | Fake prices | Offline testing only. Dashboard shows a red warning banner. |
+
+---
+
+## The 3 Setups (Plain Language)
+
+Signals are evaluated **only on closed M5 candles** and gated by market regime (M15 ADX & ATR ratio):
+
+1. **Asian Sweep (`ASIAN_SWEEP`)** — *Ranging / Neutral regime, London open*
+   - Builds the Asian session high/low box (`00:00–07:00 UTC`).
+   - If London (`08:00–10:00` London time) briefly sweeps below the Asian low (or above the high) and closes back inside, it signals a mean-reversion move toward the box midpoint (`TP1`) and opposite side (`TP2`).
+2. **NY Opening Range Breakout (`NY_ORB`)** — *Trending regime, NY open*
+   - Marks the `08:20–08:35 NY` opening range and waits for the first M5 close outside (`08:35–11:00 NY`).
+   - Automatically skipped if a Tier-1 USD news release is scheduled at `08:30 NY` (`ORB_SKIP_TIER1=true`).
+3. **Session VWAP Pullback (`VWAP_PULLBACK`)** — *Trending regime, London or NY*
+   - Aligns with the H1 EMA50 trend after price impulses to ±1σ of session VWAP, then signals on a clean pullback touch & rejection of VWAP.
+
+Each setup can fire at most **once per trading day**. DXY (US Dollar Index) acts as a macro filter (vetoing trades against strong dollar momentum unless gold & DXY are decoupled).
+
+---
+
+## Risk Settings & Guards
+
+Configure in `.env` (see `.env.example` for all options):
+- **Position sizing**: `ACCOUNT_BALANCE`, `RISK_PCT` (default `0.5%`), `CONTRACT_SIZE` (`100`), `POINT_SIZE` (`0.01` for 2-digit brokers, `0.001` for 3-digit brokers).
+- **Daily risk lock**: Pauses signals if daily virtual P&L hits `-DAILY_LOSS_LIMIT_PCT` (default `2%`) or `MAX_CONSECUTIVE_LOSSES` (`3`). Risk halves after 2 consecutive losses.
+- **News lock**: Pauses signals `NEWS_PRE_MIN` before and `NEWS_POST_MIN` after High-impact USD events (Fed/FOMC events use `-15m` / `+60m`).
+- **Rollover & Weekend lock**: Pauses during daily rollover (`16:45–18:15 NY`) and weekend close (`Fri 17:00 – Sun 18:00 NY`).
+
+---
+
+## Backtest & Tests
+
+```bash
+# Run backtest on included 5-day GC=F fixture (or pass 'sim')
+node src/backtest.ts
+node src/backtest.ts sim 1000
+
+# Run test suite
+npm test
+```
+
+---
+
+## Limitations & Disclaimer
+
+- **Virtual tracking only**: Because you execute manually on MT5 Mobile, the app tracks `TP1`/`TP2`/`SL`/`BE`/`EXPIRED` using feed prices rather than your actual broker fills.
+- **Spot vs Broker**: Small price differences ($0.20–$1.50) can exist between public spot feeds and your MT5 broker. Always check your MT5 chart before placing an order.
+- **Disclaimer**: This software is for educational and informational purposes only. Trading XAUUSD carries substantial risk of loss.

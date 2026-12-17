@@ -1,0 +1,9 @@
+# Never commit secrets or local logs
+.env
+.env.*
+!.env.example
+logs/
+calendar-cache.json
+node_modules/
+*.log
+.DS_Store

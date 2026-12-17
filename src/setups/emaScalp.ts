@@ -1,0 +1,126 @@
+import type { SetupCandidate, StrategyContext } from '../types.ts';
+import { ema } from '../indicators.ts';
+import { inWindow, UTC, zonedParts } from '../time.ts';
+
+/**
+ * M5 Trend Pullback (07:00–16:30 UTC / London + NY Overlap prime liquidity).
+ * Trend-aligned entry: H1 trend + M5 EMA9/EMA21 slope & separation +
+ * micro-pullback into the EMA9-EMA21 zone + strong directional rejection close.
+ * Spread-safe SL ($3.00–$6.00) and clean 1.0R / 2.0R targets.
+ */
+export function detectEmaScalp(ctx: StrategyContext): SetupCandidate | null {
+  const { m5, indicators, cfg, now } = ctx;
+  const sc = cfg.scalp ?? {
+    enabled: true,
+    startUtc: '07:00',
+    endUtc: '16:30',
+    emaFast: 9,
+    emaSlow: 21,
+    minSlUsd: 3.0,
+    maxSlUsd: 6.0,
+    slAtrBuffer: 0.25,
+    tp1R: 1.0,
+    tp2R: 2.0,
+  };
+  if (!sc.enabled) return null;
+  if (!indicators || indicators.atr === null || indicators.atr <= 0) return null;
+  if (indicators.h1Trend !== 'UP' && indicators.h1Trend !== 'DOWN') return null;
+
+  const utcMin = zonedParts(now, UTC).minutes;
+  if (!inWindow(utcMin, sc.startUtc, sc.endUtc)) return null;
+
+  if (m5.length < Math.max(sc.emaSlow + 3, 25)) return null;
+
+  const closes = m5.map((c) => c.close);
+  const fast = ema(closes, sc.emaFast);
+  const slow = ema(closes, sc.emaSlow);
+  const i = m5.length - 1;
+  const f = fast[i];
+  const fPrev = fast[i - 1];
+  const s = slow[i];
+  if (!Number.isFinite(f) || !Number.isFinite(fPrev) || !Number.isFinite(s)) return null;
+
+  const atr = indicators.atr;
+  const gap = Math.abs(f - s);
+  // Require clear EMA separation so flat choppy markets don't trigger scalps
+  if (gap < 0.18 * atr) return null;
+
+  const last = m5[i];
+  const prev = m5[i - 1];
+  const range = last.high - last.low;
+  if (range <= 0) return null;
+  const bodyRatio = Math.abs(last.close - last.open) / range;
+  if (bodyRatio < 0.35) return null; // skip weak doji/indecision candles
+
+  const rsi = indicators.rsi;
+  const microLow = Math.min(prev.low, last.low);
+  const microHigh = Math.max(prev.high, last.high);
+
+  // BUY scalp: H1 UP, rising EMA9 > EMA21, wick dipped into EMA9..EMA21 zone, bullish close > EMA9
+  if (indicators.h1Trend === 'UP' && f > s && f > fPrev) {
+    if (rsi !== null && (rsi < 45 || rsi > 70)) return null;
+    const touchedZone = last.low <= f && last.low >= s - 0.35 * atr;
+    if (touchedZone && last.close > f && last.close > last.open) {
+      const entry = last.close;
+      const rawSl = microLow - sc.slAtrBuffer * atr;
+      const rawDist = entry - rawSl;
+      if (rawDist > sc.maxSlUsd) return null; // too wide for a tight scalp
+      const slDist = Math.max(sc.minSlUsd, rawDist);
+      const stopLoss = entry - slDist;
+      const tp1 = entry + slDist * sc.tp1R;
+      const tp2 = entry + slDist * sc.tp2R;
+      if (stopLoss < entry && entry < tp1 && tp1 < tp2) {
+        const conf = Math.min(100, Math.round(70 + Math.min(14, (gap / atr) * 20)));
+        return {
+          setup: 'EMA_SCALP',
+          side: 'BUY',
+          entry,
+          stopLoss,
+          tp1,
+          tp2,
+          confidence: conf,
+          reasons: [
+            `Fast M5 scalp with H1 UP & rising EMA${sc.emaFast} (${f.toFixed(2)}) > EMA${sc.emaSlow} (${s.toFixed(2)})`,
+            `Pullback bounced off EMA${sc.emaFast} zone with strong bullish close at ${entry.toFixed(2)}`,
+            `Tight scalp SL $${slDist.toFixed(2)} · Fast targets ${sc.tp1R.toFixed(1)}R / ${sc.tp2R.toFixed(1)}R`,
+          ],
+        };
+      }
+    }
+  }
+
+  // SELL scalp: H1 DOWN, falling EMA9 < EMA21, wick rallied into EMA9..EMA21 zone, bearish close < EMA9
+  if (indicators.h1Trend === 'DOWN' && f < s && f < fPrev) {
+    if (rsi !== null && (rsi < 30 || rsi > 55)) return null;
+    const touchedZone = last.high >= f && last.high <= s + 0.35 * atr;
+    if (touchedZone && last.close < f && last.close < last.open) {
+      const entry = last.close;
+      const rawSl = microHigh + sc.slAtrBuffer * atr;
+      const rawDist = rawSl - entry;
+      if (rawDist > sc.maxSlUsd) return null; // too wide for a tight scalp
+      const slDist = Math.max(sc.minSlUsd, rawDist);
+      const stopLoss = entry + slDist;
+      const tp1 = entry - slDist * sc.tp1R;
+      const tp2 = entry - slDist * sc.tp2R;
+      if (stopLoss > entry && entry > tp1 && tp1 > tp2) {
+        const conf = Math.min(100, Math.round(70 + Math.min(14, (gap / atr) * 20)));
+        return {
+          setup: 'EMA_SCALP',
+          side: 'SELL',
+          entry,
+          stopLoss,
+          tp1,
+          tp2,
+          confidence: conf,
+          reasons: [
+            `Fast M5 scalp with H1 DOWN & falling EMA${sc.emaFast} (${f.toFixed(2)}) < EMA${sc.emaSlow} (${s.toFixed(2)})`,
+            `Pullback rejected EMA${sc.emaFast} zone with strong bearish close at ${entry.toFixed(2)}`,
+            `Tight scalp SL $${slDist.toFixed(2)} · Fast targets ${sc.tp1R.toFixed(1)}R / ${sc.tp2R.toFixed(1)}R`,
+          ],
+        };
+      }
+    }
+  }
+
+  return null;
+}

@@ -1,0 +1,330 @@
+import type { AppState, DxyVerdict, NewsEvent, Notifier, SetupName, Signal, TrackedSignal } from '../types.ts';
+
+function esc(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const SETUP_LABELS: Record<SetupName, string> = {
+  ASIAN_SWEEP: 'Asian Sweep',
+  NY_ORB: 'NY ORB',
+  VWAP_PULLBACK: 'VWAP Pullback',
+  ASIA_PULLBACK: 'Asia Pullback',
+  PDH_PDL_SWEEP: 'PDH/PDL Sweep',
+  EMA_SCALP: 'Trend Pullback',
+};
+
+function setupGrade(conf: number): string {
+  if (conf >= 85) return 'A+';
+  if (conf >= 72) return 'A';
+  return 'B';
+}
+
+const DXY_LABELS: Record<DxyVerdict, string> = {
+  CONFIRMS: 'confirms',
+  NEUTRAL: 'neutral',
+  VETO: 'veto',
+  UNKNOWN: 'unknown',
+  DISABLED: 'off',
+};
+
+function setupLabel(setup: SetupName): string {
+  return SETUP_LABELS[setup] ?? String(setup).replace(/_/g, ' ');
+}
+
+function fmtLocalTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function fmtPct(pct: number): string {
+  return Number(pct.toFixed(2)).toString();
+}
+
+function fmtSignedR(r: number): string {
+  return `${r >= 0 ? '+' : ''}${r.toFixed(2)}R`;
+}
+
+/** HTML-formatted MT5-ready Telegram signal card. */
+export function formatTelegramMessage(s: Signal, opts?: { publicUrl?: string }): string {
+  const icon = s.side === 'BUY' ? '🟢' : '🔴';
+  const adxPart = s.adx !== null && s.adx !== undefined ? ` (ADX ${Math.round(s.adx)})` : '';
+  const dxyPart = DXY_LABELS[s.dxy] ?? String(s.dxy).toLowerCase();
+  const lines = [
+    `${icon} <b>${esc(s.side)} ${esc(s.symbol)} — ${esc(setupLabel(s.setup))} (${esc(s.timeframe)})</b>`,
+    `Entry: <b>${s.entry.toFixed(2)}</b>`,
+    `SL: <b>${s.stopLoss.toFixed(2)}</b> (${Math.round(s.slPoints)} pts)`,
+    `TP1: <b>${s.tp1.toFixed(2)}</b> → close 50%, SL to entry`,
+    `TP2: <b>${s.tp2.toFixed(2)}</b>`,
+    `Lots: <b>${s.lots.toFixed(2)}</b> · Risk $${s.riskUsd.toFixed(2)} (${fmtPct(s.riskPct)}%)`,
+    `R:R ${s.rr.toFixed(2)} · Conf ${Math.round(s.confidence)}% (Grade ${setupGrade(s.confidence)})`,
+    `Regime ${esc(s.regime)}${adxPart} · DXY ${esc(dxyPart)} · ${esc(s.session)} session`,
+    `Valid until ${esc(fmtLocalTime(s.expiresAt))}`,
+  ];
+  if (s.gatekeeper) {
+    const gk = s.gatekeeper;
+    const gIcon = gk.action === 'TAKE' ? '✅' : gk.action === 'WAIT' ? '⏳' : '🛑';
+    lines.push(`${gIcon} <b>Gatekeeper: ${esc(gk.action)} (${gk.score}/100)</b> — ${esc(gk.summary)}`);
+  }
+  if (s.timeMachine) {
+    const tm = s.timeMachine;
+    const verdictTxt = tm.verdict.replace('_', ' ');
+    lines.push(
+      `🎲 <b>Time Machine (${tm.replays.toLocaleString()} replays):</b> TP1 ${tm.tp1Pct}% · TP2 ${tm.tp2Pct}% · SL ${tm.slPct}% · Avg ${fmtSignedR(tm.avgR)} (<b>${esc(verdictTxt)}</b>)`,
+    );
+  }
+  if (s.reasons.length) {
+    lines.push('', ...s.reasons.map((r) => `• ${esc(r)}`));
+  }
+  if (s.warnings.length) {
+    lines.push('', ...s.warnings.map((w) => `⚠️ ${esc(w)}`));
+  }
+  if (opts?.publicUrl) {
+    lines.push('', `<a href="${esc(opts.publicUrl)}">Open Dashboard</a>`);
+  }
+  lines.push('', '<i>Signals only, not financial advice.</i>');
+  return lines.join('\n');
+}
+
+/** HTML-formatted Telegram status update for TP1/TP2/SL/BE/EXPIRED. */
+export function formatTelegramUpdate(s: TrackedSignal): string {
+  const label = `${esc(s.side)} ${esc(s.symbol)} — ${esc(setupLabel(s.setup))}`;
+  switch (s.status) {
+    case 'TP1':
+      return `✅ <b>TP1 hit</b> (${label})\nClose 50%, move SL to entry <b>${s.entry.toFixed(2)}</b> (${fmtSignedR(s.resultR)})`;
+    case 'TP2':
+      return `🎯 <b>TP2 hit</b> (${label})\nTarget <b>${s.tp2.toFixed(2)}</b> reached (${fmtSignedR(s.resultR)})`;
+    case 'SL':
+      return `🛑 <b>SL hit</b> (${label})\nStopped at <b>${s.stopLoss.toFixed(2)}</b> (${fmtSignedR(s.resultR)})`;
+    case 'BE':
+      return `⚖️ <b>Breakeven</b> (${label})\nClosed remaining at entry <b>${s.entry.toFixed(2)}</b> (${fmtSignedR(s.resultR)})`;
+    case 'EXPIRED':
+      return `⌛ <b>Signal expired</b> (${label})\nResult: ${fmtSignedR(s.resultR)}`;
+    default:
+      return `ℹ️ <b>${esc(s.status)}</b> (${label}) @ <b>${s.entry.toFixed(2)}</b>`;
+  }
+}
+
+/** Sends an HTML message via Telegram Bot API. Never throws or leaks the bot token. */
+export async function sendTelegramText(
+  token: string,
+  chatId: string,
+  html: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<boolean> {
+  try {
+    const res = await fetchFn(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: html,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      }),
+    });
+    if (!res.ok) {
+      console.error(`[telegram] HTTP ${res.status}`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[telegram] send failed:', msg.replaceAll(token, '[REDACTED]'));
+    return false;
+  }
+}
+
+export function createTelegramNotifier(
+  token: string,
+  chatId: string,
+  fetchFn: typeof fetch = fetch,
+  opts?: { publicUrl?: string },
+): Notifier {
+  return {
+    name: 'telegram',
+    async notify(signal: Signal): Promise<void> {
+      await sendTelegramText(token, chatId, formatTelegramMessage(signal, opts), fetchFn);
+    },
+    async notifyUpdate(signal: TrackedSignal): Promise<void> {
+      await sendTelegramText(token, chatId, formatTelegramUpdate(signal), fetchFn);
+    },
+  };
+}
+
+function formatStatusReply(st: AppState): string {
+  const ctx = st.context;
+  const g = ctx.guard;
+  const priceStr = st.lastTick ? st.lastTick.price.toFixed(2) : 'waiting…';
+  const connStr = st.connected ? 'connected' : 'offline';
+  const adxStr = ctx.regime.adx !== null ? ` (ADX ${Math.round(ctx.regime.adx)})` : '';
+  const newsStr = g.news.locked
+    ? `LOCKED (${esc(g.news.active?.title ?? 'event')})`
+    : g.news.next
+      ? `next ${esc(g.news.next.title)} in ${g.news.minutesToNext ?? '?'}m`
+      : 'none upcoming';
+  const lockFlags = [g.weekend ? 'WEEKEND' : '', g.rollover ? 'ROLLOVER' : ''].filter(Boolean).join(', ');
+  const sessionStr = lockFlags ? `${esc(g.session)} (${lockFlags})` : esc(g.session);
+  const dailyStr = `${fmtSignedR(g.daily.pnlR)} · ${g.daily.wins}W/${g.daily.losses}L · risk ${fmtPct(g.daily.riskPctNow)}%${g.daily.locked ? ' [LOCKED]' : ''}`;
+  const latest = st.signals[0];
+  const sigStr = latest
+    ? `${esc(latest.side)} ${esc(setupLabel(latest.setup))} @ ${latest.entry.toFixed(2)} [${esc(latest.status)}]`
+    : 'none';
+
+  return [
+    `📊 <b>${esc(st.symbol)} Status</b>`,
+    `Price: <b>${priceStr}</b> (${esc(st.feed)}/${esc(st.priceSource)}, ${connStr})`,
+    `Session: ${sessionStr}`,
+    `Regime: ${esc(ctx.regime.state)}${adxStr}`,
+    `News: ${newsStr}`,
+    `Daily risk: ${dailyStr}`,
+    `Latest signal: ${sigStr}`,
+  ].join('\n');
+}
+
+interface TgUpdate {
+  update_id: number;
+  message?: {
+    chat?: { id?: number | string };
+    text?: string;
+  };
+}
+
+export function formatNewsList(
+  events: NewsEvent[],
+  currencies: string[] = ['USD'],
+  impacts: string[] = ['High'],
+  now: number = Date.now(),
+): string {
+  const upcoming = events
+    .filter((e) => currencies.includes(e.currency) && impacts.includes(e.impact) && e.time >= now - 60 * 60_000)
+    .sort((a, b) => a.time - b.time)
+    .slice(0, 10);
+  if (upcoming.length === 0) {
+    return '✅ No remaining High-impact USD news this week.';
+  }
+  const lines = upcoming.map((e) => {
+    const dt = new Date(e.time).toLocaleString([], {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const tag = e.time <= now ? ' (just released)' : '';
+    return `• <b>${esc(dt)}</b> — ${esc(e.title)}${tag}`;
+  });
+  return `📰 <b>Upcoming High-Impact USD News</b>\n${lines.join('\n')}`;
+}
+
+export function createTelegramCommands(opts: {
+  token: string;
+  chatId: string;
+  getState: () => AppState;
+  getNewsEvents?: () => NewsEvent[];
+  newsCurrencies?: string[];
+  newsImpacts?: string[];
+  fetchFn?: typeof fetch;
+}): { start(): void; stop(): void } {
+  const fetchFn = opts.fetchFn ?? fetch;
+  let running = false;
+  let offset = 0;
+  let ac: AbortController | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let backoffMs = 2000;
+  let fails = 0;
+
+  async function handleCommand(text: string): Promise<void> {
+    const cmd = text.trim().split(/\s+/)[0]?.split('@')[0]?.toLowerCase();
+    if (cmd === '/status') {
+      await sendTelegramText(opts.token, opts.chatId, formatStatusReply(opts.getState()), fetchFn);
+    } else if (cmd === '/news') {
+      const evs = opts.getNewsEvents ? opts.getNewsEvents() : [];
+      const msg = formatNewsList(evs, opts.newsCurrencies ?? ['USD'], opts.newsImpacts ?? ['High']);
+      await sendTelegramText(opts.token, opts.chatId, msg, fetchFn);
+    } else if (cmd === '/last') {
+      const latest = opts.getState().signals[0];
+      const msg = latest
+        ? `${formatTelegramMessage(latest)}\n\nStatus: <b>${esc(latest.status)}</b> (${fmtSignedR(latest.resultR)})`
+        : 'No signals yet.';
+      await sendTelegramText(opts.token, opts.chatId, msg, fetchFn);
+    } else if (cmd === '/help' || cmd === '/start') {
+      await sendTelegramText(
+        opts.token,
+        opts.chatId,
+        '<b>Commands</b>\n/status — price, session, regime, news, daily risk\n/news — upcoming FOMC / CPI / PPI / NFP USD news\n/last — latest signal\n/help — this message',
+        fetchFn,
+      );
+    }
+  }
+
+  async function poll(): Promise<void> {
+    if (!running) return;
+    ac = new AbortController();
+    const signal = AbortSignal.any([ac.signal, AbortSignal.timeout(18_000)]);
+    try {
+      const url = `https://api.telegram.org/bot${opts.token}/getUpdates?offset=${offset}&timeout=10&allowed_updates=${encodeURIComponent('["message"]')}`;
+      const res = await fetchFn(url, { signal });
+      if (res.status === 409) {
+        throw new Error('HTTP 409 (another bot instance is already polling)');
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { ok?: boolean; result?: TgUpdate[] };
+      backoffMs = 2000;
+      fails = 0;
+      if (data.ok && Array.isArray(data.result)) {
+        for (const u of data.result) {
+          if (u.update_id >= offset) offset = u.update_id + 1;
+          const chatId = u.message?.chat?.id;
+          const text = u.message?.text;
+          if (chatId !== undefined && String(chatId) === String(opts.chatId) && text?.startsWith('/')) {
+            await handleCommand(text);
+          }
+        }
+      }
+      if (running) void poll();
+    } catch (err) {
+      if (!running || ac?.signal.aborted) return;
+      fails++;
+      const msg = err instanceof Error ? err.message : String(err);
+      const cause =
+        err instanceof Error && err.cause && typeof err.cause === 'object'
+          ? (err.cause as { code?: string; message?: string }).code ??
+            (err.cause as { message?: string }).message ??
+            ''
+          : '';
+      const detail = cause ? `${msg} (${cause})` : msg;
+      if (fails >= 2 || detail.includes('HTTP ')) {
+        console.error('[telegram] getUpdates failed:', detail.replaceAll(opts.token, '[REDACTED]'));
+      }
+      const wait = backoffMs;
+      backoffMs = Math.min(backoffMs * 2, 30_000);
+      timer = setTimeout(() => {
+        timer = null;
+        void poll();
+      }, wait);
+      timer.unref();
+    }
+  }
+
+  return {
+    start(): void {
+      if (running) return;
+      running = true;
+      void poll();
+    },
+    stop(): void {
+      running = false;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (ac) {
+        ac.abort();
+        ac = null;
+      }
+    },
+  };
+}
