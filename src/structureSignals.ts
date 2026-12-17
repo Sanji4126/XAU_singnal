@@ -142,9 +142,10 @@ export function analyzeCandleSignals(
   const rsiArr = rsi(closes, 14);
   const atrArr = atr(candles, 14);
 
-  const lastIdx = candles.length - 1;
+  const lastIdx = Math.max(0, candles.length - 2); // last closed candle (stable, zero mid-candle repainting)
   const last = candles[lastIdx]!;
-  const price = typeof opts.spotPrice === 'number' && Number.isFinite(opts.spotPrice) ? opts.spotPrice : last.close;
+  const liveClose = candles[candles.length - 1]!.close;
+  const price = typeof opts.spotPrice === 'number' && Number.isFinite(opts.spotPrice) ? opts.spotPrice : liveClose;
   const lastAtr = Number.isFinite(atrArr[lastIdx]) && atrArr[lastIdx]! > 0 ? atrArr[lastIdx]! : 3.5;
   const lastRsi = Number.isFinite(rsiArr[lastIdx]) ? r2(rsiArr[lastIdx]!) : null;
   const e9 = Number.isFinite(ema9Arr[lastIdx]) ? r2(ema9Arr[lastIdx]!) : null;
@@ -158,12 +159,13 @@ export function analyzeCandleSignals(
           : 'FLAT'
       : 'FLAT';
 
-  // Scan the last ~45 closed bars for crisp candle-structure triggers (for the recent signal feed + current trigger)
+  // Scan CLOSED candles only (exclude last forming candle so signals NEVER flash & vanish mid-candle!)
+  const closedEnd = candles.length - 1;
   const recentSignals: StructureSignalItem[] = [];
-  const scanStart = Math.max(6, candles.length - 48);
+  const scanStart = Math.max(6, closedEnd - 48);
   let lastSigBar = -10;
 
-  for (let i = scanStart; i < candles.length; i++) {
+  for (let i = scanStart; i < closedEnd; i++) {
     if (i - lastSigBar < 3) continue; // avoid back-to-back duplicate clutter
     const c = candles[i]!;
     const prev = candles[i - 1]!;
@@ -317,11 +319,10 @@ export function analyzeCandleSignals(
 
   recentSignals.reverse(); // newest first
 
-  // Determine the LIVE "Right Now" call:
-  // If a fresh structure signal fired within the last 3 bars and is still OPEN, promote it as the active setup!
+  // Keep any confirmed closed-candle signal pinned while it is still OPEN (up to 6 bars = 30m on M5)
   const latestFresh = recentSignals.find((s) => {
     const idx = candles.findIndex((c) => c.time === s.time);
-    return idx >= candles.length - 4 && s.outcome === 'OPEN';
+    return idx >= closedEnd - 6 && s.outcome === 'OPEN';
   });
 
   if (latestFresh) {
