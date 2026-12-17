@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { AppConfig, SseEventName, Tick } from './types.ts';
 import type { Engine } from './engine.ts';
 import { answerCopilotQuestion } from './assistant.ts';
+import { analyzeCandleSignals } from './structureSignals.ts';
 
 const MAX_SSE_BUFFER_BYTES = 1024 * 1024; // 1 MB backpressure limit
 const TICK_MIN_INTERVAL_MS = 500; // <= 2 ticks/s per SSE client
@@ -140,6 +141,8 @@ export function createServer(
 
     if (path === '/' || path === '/index.html') {
       void serveStatic(res, 'index.html', 'text/html; charset=utf-8', headOnly, gz);
+    } else if (path === '/analyzer' || path === '/analyzer.html') {
+      void serveStatic(res, 'analyzer.html', 'text/html; charset=utf-8', headOnly, gz);
     } else if (path === '/manifest.webmanifest') {
       void serveStatic(res, 'manifest.webmanifest', 'application/manifest+json; charset=utf-8', headOnly, gz);
     } else if (path === '/events') {
@@ -180,6 +183,20 @@ export function createServer(
       const tfRaw = parsed.searchParams.get('tf');
       const tf = tfRaw === '15m' || tfRaw === '1h' ? tfRaw : '5m';
       json(res, engine.getChartData ? engine.getChartData(tf) : { timeframe: tf, candles: [], structure: null }, 200, headOnly, gz);
+    } else if (path === '/api/structure-signal') {
+      const parsed = new URL(req.url ?? '/api/structure-signal', 'http://localhost');
+      const tfRaw = parsed.searchParams.get('tf');
+      const tf: '5m' | '15m' | '1h' = tfRaw === '15m' || tfRaw === '1h' ? tfRaw : '5m';
+      const st = engine.getState();
+      const chart = engine.getChartData
+        ? engine.getChartData(tf)
+        : { timeframe: tf, candles: st.candles, structure: st.structure ?? null };
+      const analysis = analyzeCandleSignals(chart.candles, {
+        timeframe: tf,
+        spotPrice: st.lastTick?.price ?? null,
+        h1Trend: st.context.indicators?.h1Trend ?? null,
+      });
+      json(res, { symbol: st.symbol, risk: st.risk, candles: chart.candles, analysis }, 200, headOnly, gz);
     } else if (path === '/health') {
       const st = engine.getState();
       json(res, { ok: true, feed: st.feed, connected: st.connected, historyLoaded: st.historyLoaded }, 200, headOnly, gz);
