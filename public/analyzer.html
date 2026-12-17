@@ -287,7 +287,7 @@ details.hist-wrap[open] summary{margin-bottom:12px}
       <div class="stack">
         <div class="card">
           <div class="ctitle">
-            <h2>🎯 Tradeable Setup NOW</h2>
+            <h2>🎯 Available to Trade NOW</h2>
             <span class="sub" id="updatedAt">Auto-updating</span>
           </div>
           <div id="signalBody"><div class="sub">Analyzing current candle position…</div></div>
@@ -315,16 +315,14 @@ details.hist-wrap[open] summary{margin-bottom:12px}
       </div>
     </section>
 
-    <!-- BOTTOM: COLLAPSED PAST HISTORY (VIEW ONLY — DO NOT TRADE) -->
+    <!-- BOTTOM: BOX 2 — REAL COMPLETED HISTORY (ONLY TP1 / TP2 / SL) -->
     <section class="pane" data-pane="recent">
       <div class="card">
-        <details class="hist-wrap" id="histDetails">
-          <summary>
-            <span>▸ 📜 Past Signals History (View Only — Do Not Enter)</span>
-            <span class="sub" id="recentCount">0 past</span>
-          </summary>
-          <div id="recentList"><div class="sub">Scanning recent candles…</div></div>
-        </details>
+        <div class="ctitle">
+          <h2>📜 Real Signal History (TP / SL Results Only)</h2>
+          <span class="pill" id="recentCount">0 completed</span>
+        </div>
+        <div id="recentList"><div class="sub">No completed TP / SL signals yet on this timeframe.</div></div>
       </div>
     </section>
   </main>
@@ -507,23 +505,33 @@ function renderSignal(){
 
 function renderRecent(){
   var box=$('recentList');
-  var list=(analysis&&analysis.recentSignals)||[];
-  $('recentCount').textContent=list.length+' setups on '+viewTf.toUpperCase();
-  if(!list.length){box.innerHTML='<div class="sub">No recent candle-structure triggers in the last 48 bars — try switching to 5m or 15m.</div>';return}
+  var all=(analysis&&analysis.recentSignals)||[];
+  var list=all.filter(function(s){return s.outcome==='TP1'||s.outcome==='TP2'||s.outcome==='SL'});
+  var wins=list.filter(function(s){return s.outcome==='TP1'||s.outcome==='TP2'}).length;
+  var losses=list.filter(function(s){return s.outcome==='SL'}).length;
+  var wr=list.length?Math.round((wins/list.length)*100):0;
+  var rc=$('recentCount');
+  if(list.length){
+    rc.textContent=wins+'W / '+losses+'L · '+wr+'% Win Rate';
+    rc.className='pill '+(wr>=55?'ok':'bad');
+  }else{
+    rc.textContent='0 completed';
+    rc.className='pill';
+  }
+  if(!list.length){box.innerHTML='<div class="sub">No completed TP / SL results yet on '+viewTf.toUpperCase()+' — open trades appear in Available to Trade NOW above.</div>';return}
   box.innerHTML='<div class="rlist">'+list.map(function(s){
     var t=new Date(s.time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
     var sel=selectedSigId===s.id?' sel':'';
+    var resTxt=s.outcome==='TP2'?'✅ TP2':(s.outcome==='TP1'?'✅ TP1':'🛑 SL');
     return '<button type="button" class="ritem '+esc(s.side)+sel+'" data-sig="'+esc(s.id)+'">'+
       '<div class="hrow"><div><b>'+esc(s.side)+'</b> '+esc(s.label)+' <span class="sub">· '+t+'</span></div>'+
-      '<span class="chip '+esc(s.outcome||'OPEN')+'">'+esc(s.outcome||'OPEN')+'</span></div>'+
+      '<span class="chip '+esc(s.outcome)+'">'+resTxt+'</span></div>'+
       '<div class="hnums"><div>Entry<b>'+fmt(s.entry)+'</b></div><div>SL<b>'+fmt(s.stopLoss)+'</b></div><div>TP1<b>'+fmt(s.tp1)+'</b></div><div>TP2<b>'+fmt(s.tp2)+'</b></div></div></button>';
   }).join('')+'</div>';
   box.querySelectorAll('[data-sig]').forEach(function(el){
     el.addEventListener('click',function(){
       var id=el.getAttribute('data-sig');
       selectedSigId=selectedSigId===id?null:id;
-      var setup=getDisplayedSetup();
-      if(setup){$('cSl').value=setup.slDistance.toFixed(1);updateCalc()}
       renderSignal();renderRecent();redraw();
     });
   });
