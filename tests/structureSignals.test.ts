@@ -23,8 +23,12 @@ test('analyzeCandleSignals detects multiple recent candle-structure signals with
     } else {
       assert.ok(s.stopLoss > s.entry && s.entry > s.tp1 && s.tp1 > s.tp2, 'invalid SELL geometry');
     }
-    assert.ok(['OPEN', 'TP1', 'TP2', 'SL'].includes(s.outcome ?? 'OPEN'));
+    assert.ok(['OPEN', 'TP1', 'TP2', 'BE', 'SL'].includes(s.outcome ?? 'OPEN'));
+    assert.ok(s.confidence >= 74, `expected high-conviction >= 74%, got ${s.confidence}`);
   }
+  // Strict one-by-one rule: at most 1 signal can be active (OPEN or TP1) at a time
+  const activeCount = res.recentSignals.filter((s) => s.outcome === 'OPEN' || s.outcome === 'TP1').length;
+  assert.ok(activeCount <= 1, `expected at most 1 active signal, got ${activeCount}`);
 });
 
 test('analyzeCandleSignals handles short candle arrays gracefully', () => {

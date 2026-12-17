@@ -23,7 +23,8 @@ export interface StructureSignalItem {
   slDistance: number;
   confidence: number;
   reasons: string[];
-  outcome?: 'OPEN' | 'TP1' | 'TP2' | 'SL';
+  outcome?: 'OPEN' | 'TP1' | 'TP2' | 'BE' | 'SL';
+  closedAtIndex?: number | null;
 }
 
 export interface StructureAnalysis {
@@ -85,20 +86,35 @@ function makePlan(
   };
 }
 
-function evaluateOutcome(sig: StructureSignalItem, laterBars: Candle[]): 'OPEN' | 'TP1' | 'TP2' | 'SL' {
+function evaluateOutcome(
+  sig: StructureSignalItem,
+  candles: Candle[],
+  startIdx: number,
+): { outcome: 'OPEN' | 'TP1' | 'TP2' | 'BE' | 'SL'; closedAtIndex: number | null } {
   let hitTp1 = false;
-  for (const b of laterBars) {
+  for (let j = startIdx; j < candles.length; j++) {
+    const b = candles[j]!;
     if (sig.side === 'BUY') {
-      if (!hitTp1 && b.low <= sig.stopLoss) return 'SL';
-      if (b.high >= sig.tp2) return 'TP2';
-      if (b.high >= sig.tp1) hitTp1 = true;
+      if (!hitTp1) {
+        if (b.low <= sig.stopLoss) return { outcome: 'SL', closedAtIndex: j };
+        if (b.high >= sig.tp2) return { outcome: 'TP2', closedAtIndex: j };
+        if (b.high >= sig.tp1) hitTp1 = true;
+      } else {
+        if (b.low <= sig.entry) return { outcome: 'BE', closedAtIndex: j };
+        if (b.high >= sig.tp2) return { outcome: 'TP2', closedAtIndex: j };
+      }
     } else {
-      if (!hitTp1 && b.high >= sig.stopLoss) return 'SL';
-      if (b.low <= sig.tp2) return 'TP2';
-      if (b.low <= sig.tp1) hitTp1 = true;
+      if (!hitTp1) {
+        if (b.high >= sig.stopLoss) return { outcome: 'SL', closedAtIndex: j };
+        if (b.low <= sig.tp2) return { outcome: 'TP2', closedAtIndex: j };
+        if (b.low <= sig.tp1) hitTp1 = true;
+      } else {
+        if (b.high >= sig.entry) return { outcome: 'BE', closedAtIndex: j };
+        if (b.low <= sig.tp2) return { outcome: 'TP2', closedAtIndex: j };
+      }
     }
   }
-  return hitTp1 ? 'TP1' : 'OPEN';
+  return { outcome: hitTp1 ? 'TP1' : 'OPEN', closedAtIndex: null };
 }
 
 /**
@@ -159,14 +175,15 @@ export function analyzeCandleSignals(
           : 'FLAT'
       : 'FLAT';
 
-  // Scan CLOSED candles only (exclude last forming candle so signals NEVER flash & vanish mid-candle!)
+  // Scan CLOSED candles chronologically in STRICT ONE-BY-ONE MODE:
+  // Never emit a new signal while the previous signal is still OPEN or riding TP1 -> TP2!
   const closedEnd = candles.length - 1;
   const recentSignals: StructureSignalItem[] = [];
-  const scanStart = Math.max(6, closedEnd - 48);
-  let lastSigBar = -10;
+  const scanStart = Math.max(6, closedEnd - 60);
+  let lockedUntilIdx = -1;
 
   for (let i = scanStart; i < closedEnd; i++) {
-    if (i - lastSigBar < 3) continue; // avoid back-to-back duplicate clutter
+    if (i <= lockedUntilIdx) continue; // strict one-by-one lock: wait until previous trade finishes!
     const c = candles[i]!;
     const prev = candles[i - 1]!;
     const rng = c.high - c.low;
@@ -310,126 +327,66 @@ export function analyzeCandleSignals(
       }
     }
 
-    if (found) {
-      found.outcome = evaluateOutcome(found, candles.slice(i + 1));
+    if (found && found.confidence >= 74) {
+      const ev = evaluateOutcome(found, candles, i + 1);
+      found.outcome = ev.outcome;
+      found.closedAtIndex = ev.closedAtIndex;
       recentSignals.push(found);
-      lastSigBar = i;
+      // Lock ALL new signals until this trade finishes (TP2/BE/SL), or forever if still OPEN/TP1!
+      lockedUntilIdx = ev.closedAtIndex !== null ? ev.closedAtIndex + 1 : closedEnd;
     }
   }
 
   recentSignals.reverse(); // newest first
 
-  // Keep any confirmed closed-candle signal pinned while it is still OPEN (up to 6 bars = 30m on M5)
-  const latestFresh = recentSignals.find((s) => {
-    const idx = candles.findIndex((c) => c.time === s.time);
-    return idx >= closedEnd - 6 && s.outcome === 'OPEN';
-  });
+  // If a confirmed signal is currently OPEN or riding TP1 -> TP2, keep it strictly locked as the ONLY active trade!
+  const activeLocked = recentSignals.find((s) => s.outcome === 'OPEN' || s.outcome === 'TP1');
 
-  if (latestFresh) {
+  if (activeLocked) {
+    const isTp1 = activeLocked.outcome === 'TP1';
     return {
       timeframe: tf,
       generatedAt: Date.now(),
       price,
-      action: latestFresh.side,
-      strength: latestFresh.confidence >= 78 ? 'STRONG' : 'MODERATE',
-      confidence: latestFresh.confidence,
-      headline: `${latestFresh.side} — ${latestFresh.label} active on ${tf.toUpperCase()}`,
-      reasons: latestFresh.reasons,
-      activeSetup: latestFresh,
+      action: activeLocked.side,
+      strength: activeLocked.confidence >= 80 ? 'STRONG' : 'MODERATE',
+      confidence: activeLocked.confidence,
+      headline: isTp1
+        ? `${activeLocked.side} — TP1 HIT! Move SL to Entry (${activeLocked.entry.toFixed(2)}) & ride to TP2`
+        : `${activeLocked.side} — ${activeLocked.label} locked on ${tf.toUpperCase()} (1 trade at a time)`,
+      reasons: activeLocked.reasons,
+      activeSetup: activeLocked,
       recentSignals: recentSignals.slice(0, 12),
       structure,
       metrics: { rsi: lastRsi, atr: r2(lastAtr), ema9: e9, ema21: e21, emaBias, h1Trend },
     };
   }
 
-  // Otherwise score current live candle position (OB proximity + EMA + RSI + 1H + last candle close)
-  let buyPts = 0;
-  let sellPts = 0;
-  const reasons: string[] = [];
-
-  if (h1Trend === 'UP') {
-    buyPts += 20;
-    reasons.push('1H big-picture trend is UP (+BUY)');
-  } else if (h1Trend === 'DOWN') {
-    sellPts += 20;
-    reasons.push('1H big-picture trend is DOWN (+SELL)');
+  // Otherwise: NO clear confirmed setup right now — stay calmly on WAIT (never spam weak guesses!)
+  const waitReasons: string[] = [];
+  if (h1Trend) waitReasons.push(`1H trend is ${h1Trend} · ${tf.toUpperCase()} EMA9/21 is ${emaBias}`);
+  if (structure.nearestAbove) {
+    waitReasons.push(
+      `Watching Bearish OB above (${structure.nearestAbove.low.toFixed(2)}–${structure.nearestAbove.high.toFixed(2)}) for a clean SELL rejection`,
+    );
   }
-
-  if (emaBias === 'UP') {
-    buyPts += 18;
-    reasons.push(`${tf.toUpperCase()} EMA9 (${e9?.toFixed(2)}) > EMA21 (${e21?.toFixed(2)}) (+BUY)`);
-  } else if (emaBias === 'DOWN') {
-    sellPts += 18;
-    reasons.push(`${tf.toUpperCase()} EMA9 (${e9?.toFixed(2)}) < EMA21 (${e21?.toFixed(2)}) (+SELL)`);
+  if (structure.nearestBelow) {
+    waitReasons.push(
+      `Watching Bullish OB below (${structure.nearestBelow.low.toFixed(2)}–${structure.nearestBelow.high.toFixed(2)}) for a clean BUY bounce`,
+    );
   }
-
-  // Order Block position check
-  if (structure.nearestAbove && price >= structure.nearestAbove.low - 1.2 * lastAtr && price <= structure.nearestAbove.high + 0.5 * lastAtr) {
-    sellPts += 26;
-    reasons.push(`Price is testing Bearish Order Block ${structure.nearestAbove.low.toFixed(2)}–${structure.nearestAbove.high.toFixed(2)} (+SELL)`);
-  }
-  if (structure.nearestBelow && price <= structure.nearestBelow.high + 1.2 * lastAtr && price >= structure.nearestBelow.low - 0.5 * lastAtr) {
-    buyPts += 26;
-    reasons.push(`Price is testing Bullish Order Block ${structure.nearestBelow.low.toFixed(2)}–${structure.nearestBelow.high.toFixed(2)} (+BUY)`);
-  }
-
-  // Last candle momentum
-  if (last.close > last.open) {
-    buyPts += 12;
-  } else if (last.close < last.open) {
-    sellPts += 12;
-  }
-
-  // RSI position
-  if (lastRsi !== null) {
-    if (lastRsi <= 36) {
-      buyPts += 14;
-      reasons.push(`RSI is low (${lastRsi.toFixed(1)}) — watch for bounce (+BUY)`);
-    } else if (lastRsi >= 64) {
-      sellPts += 14;
-      reasons.push(`RSI is high (${lastRsi.toFixed(1)}) — watch for pullback (+SELL)`);
-    }
-  }
-
-  const diff = Math.abs(buyPts - sellPts);
-  let action: 'BUY' | 'SELL' | 'WAIT' = 'WAIT';
-  let activeSetup: StructureSignalItem | null = null;
-  let confidence = 50 + Math.min(35, diff);
-
-  if (buyPts >= sellPts + 16) {
-    action = 'BUY';
-    const recentLow = Math.min(...candles.slice(-4).map((c) => c.low));
-    const slRef = structure.nearestBelow && price - structure.nearestBelow.low < lastAtr * 2.5 ? structure.nearestBelow.low - 0.25 * lastAtr : recentLow - 0.3 * lastAtr;
-    activeSetup = makePlan(last.time, 'BUY', 'POSITION_BIAS', 'Bullish Candle Position', price, slRef, lastAtr, confidence, reasons);
-  } else if (sellPts >= buyPts + 16) {
-    action = 'SELL';
-    const recentHigh = Math.max(...candles.slice(-4).map((c) => c.high));
-    const slRef = structure.nearestAbove && structure.nearestAbove.high - price < lastAtr * 2.5 ? structure.nearestAbove.high + 0.25 * lastAtr : recentHigh + 0.3 * lastAtr;
-    activeSetup = makePlan(last.time, 'SELL', 'POSITION_BIAS', 'Bearish Candle Position', price, slRef, lastAtr, confidence, reasons);
-  } else {
-    reasons.push('Buyers and sellers are balanced right here — wait for a candle to reject an Order Block or sweep a high/low.');
-  }
-
-  const strength: 'STRONG' | 'MODERATE' | 'WEAK' =
-    action === 'WAIT' ? 'WEAK' : confidence >= 74 ? 'STRONG' : 'MODERATE';
-
-  const headline =
-    action === 'BUY'
-      ? `LEAN BUY (${strength}) — Candle structure favors upside here`
-      : action === 'SELL'
-        ? `LEAN SELL (${strength}) — Candle structure favors downside here`
-        : 'NEUTRAL / WAIT — Mixed candle structure right now';
+  waitReasons.push('One-by-one rule active: bot waits for a confirmed closed-candle setup (≥74% confidence) and will not spam.');
 
   return {
     timeframe: tf,
     generatedAt: Date.now(),
     price,
-    action,
-    strength,
-    confidence: Math.round(confidence),
-    headline,
-    reasons,
-    activeSetup,
+    action: 'WAIT',
+    strength: 'WEAK',
+    confidence: 0,
+    headline: 'WAIT — Waiting for a clear closed-candle setup (no spam)',
+    reasons: waitReasons,
+    activeSetup: null,
     recentSignals: recentSignals.slice(0, 12),
     structure,
     metrics: { rsi: lastRsi, atr: r2(lastAtr), ema9: e9, ema21: e21, emaBias, h1Trend },

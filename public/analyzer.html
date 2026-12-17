@@ -193,7 +193,7 @@ details.hist-wrap[open] summary{margin-bottom:12px}
 .hnums{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:7px;font-size:11px;color:var(--mut)}
 .hnums b{display:block;color:var(--tx);font-variant-numeric:tabular-nums;font-size:12.5px}
 .chip{font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:6px;text-transform:uppercase;background:var(--card);border:1px solid var(--bd)}
-.chip.OPEN{color:var(--cyan)}.chip.TP1,.chip.TP2{color:var(--up)}.chip.SL{color:var(--dn)}
+.chip.OPEN{color:var(--cyan)}.chip.TP1,.chip.TP2{color:var(--up)}.chip.BE{color:var(--gold)}.chip.SL{color:var(--dn)}
 
 /* Mobile Bottom Nav */
 .bnav{
@@ -466,17 +466,19 @@ function renderSignal(){
     var liveP=analysis.price;
     var towardTp=setup.side==='BUY'?(liveP-setup.entry):(setup.entry-liveP); // positive = ran toward profit, negative = better pullback
     var ageMin=Math.max(0,Math.round((Date.now()-setup.time)/60000));
-    var gCls='GOOD',gLbl='🟢 GOOD TO ENTER',gHint='Live '+fmt(liveP)+' vs Entry '+fmt(setup.entry);
-    if(isPreview||(setup.outcome&&setup.outcome!=='OPEN')){
-      gCls='LATE';gLbl='🛑 OLD HISTORY — DO NOT ENTER';gHint='Status: '+(setup.outcome||'CLOSED');
+    var gCls='GOOD',gLbl='🟢 GOOD TO ENTER (1 Trade Active)',gHint='Live '+fmt(liveP)+' vs Entry '+fmt(setup.entry);
+    if(isPreview||(setup.outcome&&setup.outcome!=='OPEN'&&setup.outcome!=='TP1')){
+      gCls='LATE';gLbl='🛑 COMPLETED HISTORY — DO NOT ENTER';gHint='Result: '+(setup.outcome||'CLOSED');
+    }else if(setup.outcome==='TP1'){
+      gCls='BETTER';gLbl='✅ TP1 HIT — MOVE SL TO ENTRY';gHint='Locked until TP2 or Breakeven (no new signal spam)';
     }else if(towardTp>=2.5||towardTp>=setup.slDistance*0.55){
       gCls='LATE';gLbl='🔴 TOO LATE — DO NOT CHASE';gHint='Already ran +$'+towardTp.toFixed(2)+' past entry';
     }else if(towardTp<=-setup.slDistance*0.85){
       gCls='LATE';gLbl='🔴 NEAR SL — SKIP';gHint='Price moved $'+Math.abs(towardTp).toFixed(2)+' against entry';
     }else if(towardTp<=-1.0){
       gCls='BETTER';gLbl='🟡 BETTER PRICE AVAILABLE';gHint='Live '+fmt(liveP)+' ($'+Math.abs(towardTp).toFixed(2)+' better than entry)';
-    }else if(ageMin>25){
-      gCls='LATE';gLbl='🔴 EXPIRED ('+ageMin+'m old) — WAIT';gHint='Wait for a fresh candle trigger';
+    }else if(ageMin>30){
+      gCls='LATE';gLbl='⏳ TRADE IN PROGRESS ('+ageMin+'m)';gHint='Bot locked on this trade until TP2 / SL';
     }
     html+='<div class="entry-guard '+gCls+'"><span>'+gLbl+'</span><span>'+esc(gHint)+'</span></div>';
   }
@@ -506,8 +508,8 @@ function renderSignal(){
 function renderRecent(){
   var box=$('recentList');
   var all=(analysis&&analysis.recentSignals)||[];
-  var list=all.filter(function(s){return s.outcome==='TP1'||s.outcome==='TP2'||s.outcome==='SL'});
-  var wins=list.filter(function(s){return s.outcome==='TP1'||s.outcome==='TP2'}).length;
+  var list=all.filter(function(s){return s.outcome==='TP2'||s.outcome==='BE'||s.outcome==='SL'});
+  var wins=list.filter(function(s){return s.outcome==='TP2'||s.outcome==='BE'}).length;
   var losses=list.filter(function(s){return s.outcome==='SL'}).length;
   var wr=list.length?Math.round((wins/list.length)*100):0;
   var rc=$('recentCount');
@@ -518,11 +520,11 @@ function renderRecent(){
     rc.textContent='0 completed';
     rc.className='pill';
   }
-  if(!list.length){box.innerHTML='<div class="sub">No completed TP / SL results yet on '+viewTf.toUpperCase()+' — open trades appear in Available to Trade NOW above.</div>';return}
+  if(!list.length){box.innerHTML='<div class="sub">No completed TP / BE / SL results yet on '+viewTf.toUpperCase()+' — active trades stay locked in Available to Trade NOW above until finished.</div>';return}
   box.innerHTML='<div class="rlist">'+list.map(function(s){
     var t=new Date(s.time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
     var sel=selectedSigId===s.id?' sel':'';
-    var resTxt=s.outcome==='TP2'?'✅ TP2':(s.outcome==='TP1'?'✅ TP1':'🛑 SL');
+    var resTxt=s.outcome==='TP2'?'✅ TP2':(s.outcome==='BE'?'⚖ TP1+BE':'🛑 SL');
     return '<button type="button" class="ritem '+esc(s.side)+sel+'" data-sig="'+esc(s.id)+'">'+
       '<div class="hrow"><div><b>'+esc(s.side)+'</b> '+esc(s.label)+' <span class="sub">· '+t+'</span></div>'+
       '<span class="chip '+esc(s.outcome)+'">'+resTxt+'</span></div>'+
