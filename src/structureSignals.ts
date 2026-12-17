@@ -1,6 +1,8 @@
 import type { Candle, MarketStructure, Side } from './types.ts';
 import { atr, ema, rsi } from './indicators.ts';
 import { analyzeStructure } from './structure.ts';
+import { buildLearningProfile } from './learner.ts';
+import type { LearningProfile } from './learner.ts';
 
 export type StructureTrigger =
   | 'OB_REJECTION'
@@ -39,6 +41,7 @@ export interface StructureAnalysis {
   activeSetup: StructureSignalItem | null;
   recentSignals: StructureSignalItem[];
   structure: MarketStructure;
+  learning?: LearningProfile;
   metrics: {
     rsi: number | null;
     atr: number | null;
@@ -175,10 +178,17 @@ export function analyzeCandleSignals(
           : 'FLAT'
       : 'FLAT';
 
-  // Scan CLOSED candles chronologically in STRICT ONE-BY-ONE MODE:
-  // Never emit a new signal while the previous signal is still OPEN or riding TP1 -> TP2!
+  // Scan CLOSED candles chronologically in STRICT ONE-BY-ONE MODE with LIVE SELF-LEARNING:
+  // Every completed SL immediately updates the adaptive learner for all subsequent trades (zero look-ahead).
   const closedEnd = candles.length - 1;
   const recentSignals: StructureSignalItem[] = [];
+  const completedLog: Array<{
+    sig: StructureSignalItem;
+    entryIdx: number;
+    closedIdx: number;
+    h1TrendAtEntry: 'UP' | 'DOWN' | 'FLAT' | null;
+  }> = [];
+  let blockedByLearning = 0;
   const scanStart = Math.max(6, closedEnd - 60);
   let lockedUntilIdx = -1;
 
@@ -327,16 +337,51 @@ export function analyzeCandleSignals(
       }
     }
 
-    if (found && found.confidence >= 74) {
+    if (found) {
+      // Apply chronological lessons learned ONLY from trades that finished before bar i
+      const pastCompleted = completedLog.filter((item) => item.closedIdx < i);
+      const lp = buildLearningProfile(pastCompleted, candles, blockedByLearning);
+      const rawConf = found.confidence;
+
+      const isCounter =
+        (found.side === 'BUY' && h1Trend === 'DOWN') ||
+        (found.side === 'SELL' && h1Trend === 'UP');
+      const patDelta = lp.patternAdjustments[`${found.side}:${found.trigger}`] ?? 0;
+      const counterDelta = isCounter ? -lp.counterTrendPenalty : 0;
+      const adaptedConf = Math.max(40, Math.min(96, Math.round(rawConf + patDelta + counterDelta)));
+
+      if (rawConf >= 74 && adaptedConf < 74) {
+        blockedByLearning++;
+        continue; // Self-learning blocked a repeat mistake!
+      }
+      if (adaptedConf < 74) continue;
+
+      found.confidence = adaptedConf;
+      // Apply learned SL wick cushion if recent SLs were quick-wick stop-outs
+      if (lp.extraSlAtrBuffer > 0) {
+        const extra = r2(lp.extraSlAtrBuffer * locAtr);
+        const newSlDist = r2(Math.min(Math.max(8.5, locAtr * 2.6), found.slDistance + extra));
+        found.slDistance = newSlDist;
+        found.stopLoss = r2(found.side === 'BUY' ? found.entry - newSlDist : found.entry + newSlDist);
+        found.tp1 = r2(found.side === 'BUY' ? found.entry + newSlDist : found.entry - newSlDist);
+        found.tp2 = r2(found.side === 'BUY' ? found.entry + newSlDist * 1.8 : found.entry - newSlDist * 1.8);
+        found.reasons.push(`SL Wick Shield applied (+$${extra.toFixed(2)} cushion from past SL lesson)`);
+      }
+      if (patDelta > 0) found.reasons.push(`Pattern hot streak bonus (+${patDelta}% conf)`);
+
       const ev = evaluateOutcome(found, candles, i + 1);
       found.outcome = ev.outcome;
       found.closedAtIndex = ev.closedAtIndex;
       recentSignals.push(found);
+      if (ev.closedAtIndex !== null) {
+        completedLog.push({ sig: found, entryIdx: i, closedIdx: ev.closedAtIndex, h1TrendAtEntry: h1Trend });
+      }
       // Lock ALL new signals until this trade finishes (TP2/BE/SL), or forever if still OPEN/TP1!
       lockedUntilIdx = ev.closedAtIndex !== null ? ev.closedAtIndex + 1 : closedEnd;
     }
   }
 
+  const finalLearning = buildLearningProfile(completedLog, candles, blockedByLearning);
   recentSignals.reverse(); // newest first
 
   // If a confirmed signal is currently OPEN or riding TP1 -> TP2, keep it strictly locked as the ONLY active trade!
@@ -358,6 +403,7 @@ export function analyzeCandleSignals(
       activeSetup: activeLocked,
       recentSignals: recentSignals.slice(0, 12),
       structure,
+      learning: finalLearning,
       metrics: { rsi: lastRsi, atr: r2(lastAtr), ema9: e9, ema21: e21, emaBias, h1Trend },
     };
   }
@@ -389,6 +435,7 @@ export function analyzeCandleSignals(
     activeSetup: null,
     recentSignals: recentSignals.slice(0, 12),
     structure,
+    learning: finalLearning,
     metrics: { rsi: lastRsi, atr: r2(lastAtr), ema9: e9, ema21: e21, emaBias, h1Trend },
   };
 }

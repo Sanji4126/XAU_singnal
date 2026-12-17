@@ -312,6 +312,14 @@ details.hist-wrap[open] summary{margin-bottom:12px}
             <div class="cout"><span>TP2 Profit (1.8R)</span><b style="color:var(--up)" id="cProf">+$0.16</b></div>
           </div>
         </div>
+
+        <div class="card">
+          <div class="ctitle">
+            <h2>🧠 Bot SL Mistake Memory</h2>
+            <span class="pill" id="learnBadge">0 SLs</span>
+          </div>
+          <div id="learnBody"><div class="sub">Learning from completed trades…</div></div>
+        </div>
       </div>
     </section>
 
@@ -503,6 +511,24 @@ function renderSignal(){
   box.innerHTML=html;
   var bl=$('backLiveSig');
   if(bl)bl.addEventListener('click',function(){selectedSigId=null;renderSignal();renderRecent();redraw()});
+}
+
+function renderLearning(){
+  var box=$('learnBody'),badge=$('learnBadge');
+  var lp=analysis&&analysis.learning;
+  if(!lp){box.innerHTML='<div class="sub">Analyzing trade history…</div>';return}
+  badge.textContent=lp.slReviewed+' SL'+(lp.slReviewed===1?'':'s')+' · '+lp.blockedByLearning+' blocked';
+  badge.className='pill '+(lp.blockedByLearning>0?'ok':'');
+  var html='<div class="why-box" style="margin-bottom:8px"><b>Active Protections Learned:</b><ul>'+
+    (lp.activeRules||[]).map(function(r){return '<li>'+esc(r)+'</li>'}).join('')+'</ul></div>';
+  if(lp.mistakes&&lp.mistakes.length){
+    html+='<div class="sub" style="font-weight:700;margin-bottom:4px">Recent SL Lessons:</div><ul style="margin:0;padding-left:16px;font-size:11.5px;color:var(--mut)">'+
+      lp.mistakes.slice(0,3).map(function(m){
+        var t=new Date(m.time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
+        return '<li style="margin:2px 0"><b>'+t+'</b> — '+esc(m.note)+'</li>';
+      }).join('')+'</ul>';
+  }
+  box.innerHTML=html;
 }
 
 function renderRecent(){
@@ -726,7 +752,7 @@ function fetchAnalysis(resetSel){
       $('livePill').className='pill ok';$('liveTxt').textContent='Live';
       var setup=getDisplayedSetup();
       if(setup&&!selectedSigId){$('cSl').value=setup.slDistance.toFixed(1);updateCalc()}
-      renderTop();renderSignal();renderRecent();redraw();
+      renderTop();renderSignal();renderLearning();renderRecent();redraw();
     })
     .catch(function(){$('livePill').className='pill bad';$('liveTxt').textContent='Offline'});
 }
