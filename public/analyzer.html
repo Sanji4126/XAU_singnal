@@ -133,6 +133,21 @@ canvas{width:100%;height:100%;display:block;cursor:crosshair}
 .why-box ul{margin:4px 0 0;padding-left:16px}
 .why-box li{margin:2px 0;color:var(--tx)}
 
+.entry-guard{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:10px;
+  font-size:12px;font-weight:800;margin-bottom:9px;border:1.5px solid var(--bd);background:var(--card2);flex-wrap:wrap;
+}
+.entry-guard.GOOD{border-color:var(--up);background:var(--up-bg);color:var(--up)}
+.entry-guard.BETTER{border-color:var(--cyan);background:var(--cyan-bg);color:var(--cyan)}
+.entry-guard.LATE{border-color:var(--dn);background:var(--dn-bg);color:var(--dn)}
+
+details.hist-wrap summary{
+  list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  font-size:14.5px;font-weight:800;padding:2px 0;
+}
+details.hist-wrap summary::-webkit-details-marker{display:none}
+details.hist-wrap[open] summary{margin-bottom:12px}
+
 .rows{display:flex;flex-direction:column;gap:6px}
 .crow{
   width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;
@@ -267,12 +282,12 @@ canvas{width:100%;height:100%;display:block;cursor:crosshair}
       </div>
     </section>
 
-    <!-- RIGHT: LIVE CANDLE-STRUCTURE BUY/SELL SIGNAL + LOT CALCULATOR -->
+    <!-- RIGHT: SEPARATE BOX FOR THE 1 TRADEABLE SIGNAL + LOT CALCULATOR -->
     <section class="pane" data-pane="signal">
       <div class="stack">
         <div class="card">
           <div class="ctitle">
-            <h2>⚡ Live Candle-Structure Signal</h2>
+            <h2>🎯 Tradeable Setup NOW</h2>
             <span class="sub" id="updatedAt">Auto-updating</span>
           </div>
           <div id="signalBody"><div class="sub">Analyzing current candle position…</div></div>
@@ -300,14 +315,16 @@ canvas{width:100%;height:100%;display:block;cursor:crosshair}
       </div>
     </section>
 
-    <!-- BOTTOM: RECENT CANDLE-STRUCTURE SIGNALS ON THIS CHART -->
+    <!-- BOTTOM: COLLAPSED PAST HISTORY (VIEW ONLY — DO NOT TRADE) -->
     <section class="pane" data-pane="recent">
       <div class="card">
-        <div class="ctitle">
-          <h2>📜 Recent Candle-Structure Signals (Tap any card to preview on chart)</h2>
-          <span class="sub" id="recentCount">0 found</span>
-        </div>
-        <div id="recentList"><div class="sub">Scanning recent candles…</div></div>
+        <details class="hist-wrap" id="histDetails">
+          <summary>
+            <span>▸ 📜 Past Signals History (View Only — Do Not Enter)</span>
+            <span class="sub" id="recentCount">0 past</span>
+          </summary>
+          <div id="recentList"><div class="sub">Scanning recent candles…</div></div>
+        </details>
       </div>
     </section>
   </main>
@@ -444,8 +461,29 @@ function renderSignal(){
   var reasons=setup?setup.reasons:analysis.reasons;
 
   var html='<div class="call-head '+esc(action)+'"><div><div class="call-side">'+esc(title)+'</div><div class="sub">'+esc(sub)+'</div></div>'+
-    '<span class="conf-pill">'+conf+'% Conf</span></div>'+
-    '<div class="why-box"><b>Why the candles say '+esc(action)+' here:</b><ul>'+
+    '<span class="conf-pill">'+conf+'% Conf</span></div>';
+
+  // Automatic Late-Entry Guard (compares Live Price vs Entry so beginner never chases!)
+  if(setup&&analysis.price!==null){
+    var liveP=analysis.price;
+    var towardTp=setup.side==='BUY'?(liveP-setup.entry):(setup.entry-liveP); // positive = ran toward profit, negative = better pullback
+    var ageMin=Math.max(0,Math.round((Date.now()-setup.time)/60000));
+    var gCls='GOOD',gLbl='🟢 GOOD TO ENTER',gHint='Live '+fmt(liveP)+' vs Entry '+fmt(setup.entry);
+    if(isPreview||(setup.outcome&&setup.outcome!=='OPEN')){
+      gCls='LATE';gLbl='🛑 OLD HISTORY — DO NOT ENTER';gHint='Status: '+(setup.outcome||'CLOSED');
+    }else if(towardTp>=2.5||towardTp>=setup.slDistance*0.55){
+      gCls='LATE';gLbl='🔴 TOO LATE — DO NOT CHASE';gHint='Already ran +$'+towardTp.toFixed(2)+' past entry';
+    }else if(towardTp<=-setup.slDistance*0.85){
+      gCls='LATE';gLbl='🔴 NEAR SL — SKIP';gHint='Price moved $'+Math.abs(towardTp).toFixed(2)+' against entry';
+    }else if(towardTp<=-1.0){
+      gCls='BETTER';gLbl='🟡 BETTER PRICE AVAILABLE';gHint='Live '+fmt(liveP)+' ($'+Math.abs(towardTp).toFixed(2)+' better than entry)';
+    }else if(ageMin>25){
+      gCls='LATE';gLbl='🔴 EXPIRED ('+ageMin+'m old) — WAIT';gHint='Wait for a fresh candle trigger';
+    }
+    html+='<div class="entry-guard '+gCls+'"><span>'+gLbl+'</span><span>'+esc(gHint)+'</span></div>';
+  }
+
+  html+='<div class="why-box"><b>Why the candles say '+esc(action)+' here:</b><ul>'+
     reasons.map(function(r){return '<li>'+esc(r)+'</li>'}).join('')+'</ul></div>';
 
   if(setup){
