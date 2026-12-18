@@ -245,6 +245,7 @@ export function createTelegramCommands(opts: {
   chatId: string;
   getState: () => AppState;
   getNewsEvents?: () => NewsEvent[];
+  runAudit?: () => Promise<string>;
   newsCurrencies?: string[];
   newsImpacts?: string[];
   fetchFn?: typeof fetch;
@@ -267,6 +268,14 @@ export function createTelegramCommands(opts: {
       await sendTelegramText(opts.token, opts.chatId, msg, fetchFn);
     } else if (cmd === '/stats') {
       await sendTelegramText(opts.token, opts.chatId, formatStatsReply(opts.getState()), fetchFn);
+    } else if (cmd === '/audit') {
+      if (!opts.runAudit) {
+        await sendTelegramText(opts.token, opts.chatId, 'Weekly audit is not enabled on this instance.', fetchFn);
+      } else {
+        await sendTelegramText(opts.token, opts.chatId, '⏳ Running Gold strategy health audit (~10s)…', fetchFn);
+        const report = await opts.runAudit();
+        await sendTelegramText(opts.token, opts.chatId, report, fetchFn);
+      }
     } else if (cmd === '/last') {
       const latest = opts.getState().signals[0];
       const msg = latest
@@ -277,7 +286,7 @@ export function createTelegramCommands(opts: {
       await sendTelegramText(
         opts.token,
         opts.chatId,
-        '<b>Commands</b>\n/status — price, session, regime, news, daily risk\n/stats — win rate, TP/SL breakdown &amp; total R\n/news — upcoming FOMC / CPI / PPI / NFP USD news\n/last — latest signal\n/help — this message',
+        '<b>Commands</b>\n/status — price, session, regime, news, daily risk\n/stats — win rate, TP/SL breakdown &amp; total R\n/audit — run 30-day Gold strategy health check\n/news — upcoming FOMC / CPI / PPI / NFP USD news\n/last — latest signal\n/help — this message',
         fetchFn,
       );
     }

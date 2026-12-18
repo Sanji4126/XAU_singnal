@@ -2,6 +2,7 @@ import { setDefaultResultOrder } from 'node:dns';
 import { networkInterfaces } from 'node:os';
 import { loadConfig, readEnvFile } from './config.ts';
 import { ensureNodeProxyRelaunch } from './proxy.ts';
+import { createWeeklyAuditScheduler, runWeeklyAudit } from './weeklyAudit.ts';
 import { createEngine } from './engine.ts';
 import { createServer } from './server.ts';
 import {
@@ -74,6 +75,11 @@ async function main(): Promise<void> {
     }
   }
 
+  const runAuditReport = async (): Promise<string> => {
+    const res = await runWeeklyAudit(cfg, { fallbackCandles: engine.getState().candles });
+    return res.reportHtml;
+  };
+
   const tgCommands =
     cfg.telegramToken && cfg.telegramChatId
       ? createTelegramCommands({
@@ -81,11 +87,23 @@ async function main(): Promise<void> {
           chatId: cfg.telegramChatId,
           getState: () => engine.getState(),
           getNewsEvents: () => engine.getNewsEvents?.() ?? [],
+          runAudit: runAuditReport,
           newsCurrencies: cfg.newsCurrencies,
           newsImpacts: cfg.newsImpacts,
         })
       : null;
   tgCommands?.start();
+
+  const weeklyAudit =
+    cfg.telegramToken && cfg.telegramChatId
+      ? createWeeklyAuditScheduler({
+          onAudit: async () => {
+            const report = await runAuditReport();
+            await sendTelegramText(cfg.telegramToken!, cfg.telegramChatId!, report);
+          },
+        })
+      : null;
+  weeklyAudit?.start();
 
   const server = createServer(engine, cfg, undefined, '0.0.0.0');
   await server.listen();
@@ -159,6 +177,7 @@ async function main(): Promise<void> {
     stopping = true;
     console.log('\nShutting down...');
     try {
+      weeklyAudit?.stop();
       tgCommands?.stop();
       engine.stop();
       await server.close();

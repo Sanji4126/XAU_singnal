@@ -1,0 +1,146 @@
+import type { AppConfig, Candle } from './types.ts';
+import { fetchYahooCandles } from './feed/yahoo.ts';
+import { buildEdgeScorecard } from './scorecard.ts';
+import type { EdgeScorecard } from './scorecard.ts';
+
+export interface WeeklyAuditResult {
+  scorecard: EdgeScorecard;
+  healthy: boolean;
+  warnings: string[];
+  reportHtml: string;
+}
+
+function esc(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const PRETTY_SETUP: Record<string, string> = {
+  NY_ORB: 'NY Breakout',
+  EMA_SCALP: 'Trend Pullback',
+  VWAP_PULLBACK: 'VWAP Pullback',
+  ASIAN_SWEEP: 'Asian Sweep',
+  ASIA_PULLBACK: 'Asia Pullback',
+  PDH_PDL_SWEEP: 'PDH/PDL Sweep',
+};
+
+/**
+ * Formats a clean, beginner-friendly Telegram HTML report for the Weekly Auto-Audit.
+ */
+export function formatWeeklyAuditReport(sc: EdgeScorecard, warnings: string[]): string {
+  const activeSetups = sc.setups.filter((s) => s.trades > 0);
+  const statusHead =
+    warnings.length === 0
+      ? '✅ <b>HEALTHY — Ready for Monday!</b>'
+      : '⚠️ <b>CHECK BEFORE MONDAY</b>';
+
+  const setupLines = activeSetups.length
+    ? activeSetups.map((s) => {
+        const name = PRETTY_SETUP[s.setup] ?? s.setup;
+        const icon = s.totalR > 0 && s.profitFactor >= 1.2 ? '🟢' : s.totalR < 0 ? '🔴' : '🟡';
+        const rStr = `${s.totalR >= 0 ? '+' : ''}${s.totalR.toFixed(2)}R`;
+        return `${icon} <b>${esc(name)}:</b> ${s.trades} trades · ${s.winRatePct}% WR · PF ${s.profitFactor.toFixed(2)} · <b>${rStr}</b>`;
+      })
+    : ['• No setups triggered in this sample window.'];
+
+  const totalRStr = `${sc.totalR >= 0 ? '+' : ''}${sc.totalR.toFixed(2)}R`;
+  const lines = [
+    `📋 <b>Weekly Gold Strategy Audit (${sc.daysCovered}d · ${sc.bars.toLocaleString()} bars)</b>`,
+    statusHead,
+    '',
+    `Overall: <b>${sc.wins}W / ${sc.losses}L (${sc.winRatePct}% WR)</b> · PF <b>${sc.profitFactor.toFixed(2)}</b> · <b>${totalRStr}</b> · Max DD -${sc.maxDrawdownR.toFixed(2)}R`,
+    '',
+    ...setupLines,
+  ];
+
+  if (warnings.length > 0) {
+    lines.push('', ...warnings.map((w) => `⚠️ ${esc(w)}`));
+  }
+  lines.push('', '<i>Auto-audit runs Sunday when Gold is closed (0% live impact). Not financial advice.</i>');
+  return lines.join('\n');
+}
+
+/**
+ * Evaluates a candle history slice with the user's exact enabled setups & risk config,
+ * flagging any active setup that dropped below Profit Factor 1.0 over >= 5 trades.
+ */
+export function evaluateWeeklyAudit(candles: Candle[], cfg: AppConfig): WeeklyAuditResult {
+  const scorecard = buildEdgeScorecard(candles, cfg.strategy, cfg.risk);
+  const warnings: string[] = [];
+
+  for (const s of scorecard.setups) {
+    if (s.trades >= 5 && s.profitFactor < 1.0) {
+      const name = PRETTY_SETUP[s.setup] ?? s.setup;
+      warnings.push(`${name} underperformed (${s.winRatePct}% WR, PF ${s.profitFactor.toFixed(2)}, ${s.totalR.toFixed(2)}R) — consider pausing.`);
+    }
+  }
+  if (scorecard.totalTrades >= 6 && scorecard.totalR < 0) {
+    warnings.push(`Overall recent sample was negative (${scorecard.totalR.toFixed(2)}R) — trade smaller size or Demo next week.`);
+  }
+
+  return {
+    scorecard,
+    healthy: warnings.length === 0,
+    warnings,
+    reportHtml: formatWeeklyAuditReport(scorecard, warnings),
+  };
+}
+
+/**
+ * Fetches ~30 days of 5m Gold candles (Yahoo GC=F) and runs the Weekly Audit.
+ */
+export async function runWeeklyAudit(
+  cfg: AppConfig,
+  opts: { fetchFn?: typeof fetch; fallbackCandles?: Candle[] } = {},
+): Promise<WeeklyAuditResult> {
+  let candles: Candle[] = [];
+  try {
+    candles = await fetchYahooCandles(cfg.yahooSymbol, '5m', 4500, opts.fetchFn ?? fetch);
+  } catch {
+    candles = opts.fallbackCandles ?? [];
+  }
+  if (candles.length < 100 && opts.fallbackCandles && opts.fallbackCandles.length > candles.length) {
+    candles = opts.fallbackCandles;
+  }
+  return evaluateWeeklyAudit(candles, cfg);
+}
+
+/**
+ * Zero-overhead weekend scheduler: checks clock every 15 minutes and runs ONCE
+ * on Sunday around 02:00 UTC (09:00 AM GMT+7) while Gold is closed.
+ */
+export function createWeeklyAuditScheduler(opts: {
+  onAudit: () => Promise<void>;
+  now?: () => number;
+}): { start(): void; stop(): void } {
+  const nowFn = opts.now ?? (() => Date.now());
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let lastRunWeekKey = '';
+
+  const tick = (): void => {
+    const d = new Date(nowFn());
+    // Sunday (0) between 02:00 and 02:59 UTC (= 09:00–09:59 AM GMT+7, market closed)
+    if (d.getUTCDay() !== 0 || d.getUTCHours() !== 2) return;
+    const weekKey = `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`;
+    if (weekKey === lastRunWeekKey) return;
+    lastRunWeekKey = weekKey;
+    void opts.onAudit().catch(() => {});
+  };
+
+  return {
+    start(): void {
+      if (timer) return;
+      timer = setInterval(tick, 15 * 60_000);
+      timer.unref();
+    },
+    stop(): void {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    },
+  };
+}
