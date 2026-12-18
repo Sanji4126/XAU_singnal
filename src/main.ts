@@ -118,19 +118,38 @@ async function main(): Promise<void> {
     );
     console.log(sent ? '[telegram] Startup message sent.' : '[telegram] Startup message failed (check TELEGRAM_TOKEN / TELEGRAM_CHAT_ID).');
 
-    // Proactive Telegram push when News Lock turns ON or OFF while running
+    // Proactive Telegram push when News Lock turns ON or OFF + 15m heads-up for major GBP/EUR/JPY rate spikes
     let wasNewsLocked = engine.getContext().guard.news.locked;
+    const warnedEvents = new Set<string>();
     engine.onContext((ctx) => {
       const locked = ctx.guard.news.locked;
-      if (locked === wasNewsLocked) return;
-      wasNewsLocked = locked;
-      const title = ctx.guard.news.active?.title ?? 'Major USD News';
-      const msg = locked
-        ? `⚠️ <b>NEWS LOCK ACTIVE</b>\nEvent: <b>${escHtml(title)}</b>\nBot paused automatically to avoid news spikes.`
-        : `✅ <b>News Lock Ended</b>\nBot resumed watching ${escHtml(cfg.symbol)}.`;
-      runSafely('telegram-news', async () => {
-        await sendTelegramText(cfg.telegramToken!, cfg.telegramChatId!, msg);
-      });
+      if (locked !== wasNewsLocked) {
+        wasNewsLocked = locked;
+        const title = ctx.guard.news.active?.title ?? 'Major USD News';
+        const msg = locked
+          ? `⚠️ <b>NEWS LOCK ACTIVE</b>\nEvent: <b>${escHtml(title)}</b>\nBot paused automatically to avoid news spikes.`
+          : `✅ <b>News Lock Ended</b>\nBot resumed watching ${escHtml(cfg.symbol)}.`;
+        runSafely('telegram-news', async () => {
+          await sendTelegramText(cfg.telegramToken!, cfg.telegramChatId!, msg);
+        });
+      }
+
+      // Warning-only (NO lockout) 15 minutes before High-Impact GBP / EUR / JPY central bank events
+      const allEvents = engine.getNewsEvents?.() ?? [];
+      const now = ctx.time;
+      for (const ev of allEvents) {
+        if (ev.impact !== 'High') continue;
+        if (ev.currency !== 'GBP' && ev.currency !== 'EUR' && ev.currency !== 'JPY') continue;
+        const minsUntil = (ev.time - now) / 60_000;
+        const key = `${ev.time}-${ev.currency}-${ev.title}`;
+        if (minsUntil > 0 && minsUntil <= 16 && !warnedEvents.has(key)) {
+          warnedEvents.add(key);
+          const msg = `⚠️ <b>Volatility Heads-Up (${escHtml(ev.currency)})</b>\n<b>${escHtml(ev.title)}</b> in ~${Math.round(minsUntil)} min.\nExpect sharp Gold wicks — bot is NOT locked, trade carefully.`;
+          runSafely('telegram-cb-warn', async () => {
+            await sendTelegramText(cfg.telegramToken!, cfg.telegramChatId!, msg);
+          });
+        }
+      }
     });
   }
 

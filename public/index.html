@@ -178,6 +178,12 @@ canvas{width:100%;height:100%;display:block;cursor:crosshair}
 .pchk.good{border-color:color-mix(in srgb,var(--up) 45%,var(--bd));color:var(--up)}
 .pchk.far{border-color:color-mix(in srgb,var(--gold) 55%,var(--bd));color:var(--gold)}
 
+.rprog{margin:0 0 9px;padding:8px 10px;border-radius:9px;background:var(--card2);border:1px solid var(--bd);font-size:11.5px}
+.rprog-top{display:flex;justify-content:space-between;font-weight:800;margin-bottom:5px;font-variant-numeric:tabular-nums}
+.rprog-bar{position:relative;height:8px;border-radius:999px;background:linear-gradient(90deg,rgba(255,77,109,.35) 0%,rgba(148,163,184,.25) 33%,rgba(16,214,138,.4) 100%);overflow:visible}
+.rprog-dot{position:absolute;top:-3px;width:14px;height:14px;border-radius:999px;background:#fff;border:2.5px solid var(--cyan);transform:translateX(-50%);transition:left .25s}
+.rprog-lbl{display:flex;justify-content:space-between;font-size:10px;color:var(--mut);margin-top:4px;font-weight:700}
+
 .rows{display:flex;flex-direction:column;gap:6px}
 .crow{
   width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;
@@ -688,6 +694,17 @@ function updateLiveSetupBits(){
     pEl.className='pchk '+(close?'good':'far');
     pEl.innerHTML='<span>Live <b>'+fmt(nowP)+'</b> vs Entry <b>'+fmt(s.entry)+'</b></span><span>'+(close?'✅ Good to enter':'⚠ Moved $'+diff.toFixed(2))+'</span>';
   }
+  var prEl=$('sigProgBox');
+  if(prEl&&nowP!==null&&s.slDistance>0){
+    var curR=(s.side==='BUY'?(nowP-s.entry):(s.entry-nowP))/s.slDistance;
+    var pct=Math.max(2,Math.min(98,((curR+1)/(1+(s.rr||2)))*100));
+    var toTp1=s.side==='BUY'?(s.tp1-nowP):(nowP-s.tp1);
+    var distTxt=toTp1<=0?'✅ Past TP1!':'$'+toTp1.toFixed(2)+' to TP1';
+    var rCol=curR>=0?'var(--up)':'var(--dn)';
+    prEl.innerHTML='<div class="rprog-top"><span style="color:'+rCol+'">Live: '+fmtR(curR)+'</span><span class="sub">'+distTxt+'</span></div>'+
+      '<div class="rprog-bar"><div class="rprog-dot" style="left:'+pct.toFixed(1)+'%;border-color:'+rCol+'"></div></div>'+
+      '<div class="rprog-lbl"><span>SL</span><span>Entry</span><span>TP1</span><span>TP2</span></div>';
+  }
 }
 
 function renderSetup(){
@@ -739,6 +756,7 @@ function renderSetup(){
   var html='<div class="ticket-head '+esc(s.side)+'"><div><div class="ticket-side">'+(s.side==='BUY'?'🟢 BUY':'🔴 SELL')+' '+esc(s.symbol)+'</div>'+
     '<div class="sub">'+esc(setupLabel(s.setup))+' · Grade <b>'+esc(setupGrade(s.confidence))+'</b></div></div>'+
     '<div class="ticket-exp" id="sigExpTxt">⏱ '+remM+'m '+String(remS).padStart(2,'0')+'s</div></div>'+vBar+pChk+
+    '<div class="rprog" id="sigProgBox"></div>'+
     '<div class="rows">'+
       '<button type="button" class="crow lots" data-copy="'+s.lots.toFixed(2)+'" data-label="Lots"><div class="crow-l"><span class="crow-name">1. Volume (Lots)</span><span class="crow-hint">Risks $'+s.riskUsd.toFixed(2)+' ('+s.riskPct+'%)</span></div><div class="crow-r"><span class="crow-val">'+s.lots.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
       '<button type="button" class="crow" data-copy="'+s.entry.toFixed(2)+'" data-label="Entry"><div class="crow-l"><span class="crow-name">2. Entry Price</span><span class="crow-hint">Compare with MT5</span></div><div class="crow-r"><span class="crow-val">'+s.entry.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
@@ -749,6 +767,7 @@ function renderSetup(){
     '<button type="button" class="copy-all" data-copy="'+esc(copyAll)+'" data-label="Full Setup">📋 Copy All Numbers</button>';
   if(s.warnings&&s.warnings.length)html+='<div class="sig-warn">⚠ '+s.warnings.map(esc).join(' · ')+'</div>';
   body.innerHTML=html;
+  updateLiveSetupBits();
 }
 
 function renderHistory(){

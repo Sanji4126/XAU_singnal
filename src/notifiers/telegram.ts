@@ -192,6 +192,27 @@ interface TgUpdate {
   };
 }
 
+export function formatStatsReply(state: AppState): string {
+  const sigs = state.signals;
+  const tp2 = sigs.filter((s) => s.status === 'TP2').length;
+  const be = sigs.filter((s) => s.status === 'BE').length;
+  const tp1 = sigs.filter((s) => s.status === 'TP1').length;
+  const sl = sigs.filter((s) => s.status === 'SL').length;
+  const open = sigs.filter((s) => s.status === 'OPEN').length;
+  const wins = tp2 + be;
+  const decided = wins + sl;
+  const wr = decided > 0 ? `${Math.round((wins / decided) * 100)}%` : '–';
+  const totalR = sigs.reduce((sum, s) => sum + (Number.isFinite(s.resultR) ? s.resultR : 0), 0);
+  const d = state.context.guard.daily;
+  return [
+    `📊 <b>${esc(state.symbol)} Performance Stats</b>`,
+    `Today: <b>${fmtSignedR(d.pnlR)}</b> (${d.wins}W / ${d.losses}L)`,
+    `Session History (${sigs.length} signals): <b>${wins}W / ${sl}L</b> · Win Rate <b>${wr}</b>`,
+    `Breakdown: TP2 ${tp2} · TP1+BE ${be} · SL ${sl} · Open ${open + tp1}`,
+    `Total R: <b>${fmtSignedR(totalR)}</b>`,
+  ].join('\n');
+}
+
 export function formatNewsList(
   events: NewsEvent[],
   currencies: string[] = ['USD'],
@@ -244,6 +265,8 @@ export function createTelegramCommands(opts: {
       const evs = opts.getNewsEvents ? opts.getNewsEvents() : [];
       const msg = formatNewsList(evs, opts.newsCurrencies ?? ['USD'], opts.newsImpacts ?? ['High']);
       await sendTelegramText(opts.token, opts.chatId, msg, fetchFn);
+    } else if (cmd === '/stats') {
+      await sendTelegramText(opts.token, opts.chatId, formatStatsReply(opts.getState()), fetchFn);
     } else if (cmd === '/last') {
       const latest = opts.getState().signals[0];
       const msg = latest
@@ -254,7 +277,7 @@ export function createTelegramCommands(opts: {
       await sendTelegramText(
         opts.token,
         opts.chatId,
-        '<b>Commands</b>\n/status — price, session, regime, news, daily risk\n/news — upcoming FOMC / CPI / PPI / NFP USD news\n/last — latest signal\n/help — this message',
+        '<b>Commands</b>\n/status — price, session, regime, news, daily risk\n/stats — win rate, TP/SL breakdown &amp; total R\n/news — upcoming FOMC / CPI / PPI / NFP USD news\n/last — latest signal\n/help — this message',
         fetchFn,
       );
     }

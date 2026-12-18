@@ -141,6 +141,12 @@ canvas{width:100%;height:100%;display:block;cursor:crosshair}
 .entry-guard.BETTER{border-color:var(--cyan);background:var(--cyan-bg);color:var(--cyan)}
 .entry-guard.LATE{border-color:var(--dn);background:var(--dn-bg);color:var(--dn)}
 
+.rprog{margin:0 0 9px;padding:8px 10px;border-radius:9px;background:var(--card2);border:1px solid var(--bd);font-size:11.5px}
+.rprog-top{display:flex;justify-content:space-between;font-weight:800;margin-bottom:5px;font-variant-numeric:tabular-nums}
+.rprog-bar{position:relative;height:8px;border-radius:999px;background:linear-gradient(90deg,rgba(255,77,109,.35) 0%,rgba(148,163,184,.25) 35%,rgba(16,214,138,.4) 100%)}
+.rprog-dot{position:absolute;top:-3px;width:14px;height:14px;border-radius:999px;background:#fff;border:2.5px solid var(--cyan);transform:translateX(-50%)}
+.rprog-lbl{display:flex;justify-content:space-between;font-size:10px;color:var(--mut);margin-top:4px;font-weight:700}
+
 details.hist-wrap summary{
   list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;
   font-size:14.5px;font-weight:800;padding:2px 0;
@@ -489,6 +495,18 @@ function renderSignal(){
       gCls='LATE';gLbl='⏳ TRADE IN PROGRESS ('+ageMin+'m)';gHint='Bot locked on this trade until TP2 / SL';
     }
     html+='<div class="entry-guard '+gCls+'"><span>'+gLbl+'</span><span>'+esc(gHint)+'</span></div>';
+
+    if(!isPreview&&(setup.outcome==='OPEN'||setup.outcome==='TP1')&&setup.slDistance>0){
+      var curR=towardTp/setup.slDistance;
+      var pct=Math.max(2,Math.min(98,((curR+1)/(1+(setup.rr||1.8)))*100));
+      var toTp1=setup.side==='BUY'?(setup.tp1-liveP):(liveP-setup.tp1);
+      var distTxt=toTp1<=0?'✅ Past TP1!':'$'+toTp1.toFixed(2)+' to TP1';
+      var rCol=curR>=0?'var(--up)':'var(--dn)';
+      var rTxt=(curR>=0?'+':'')+curR.toFixed(2)+'R';
+      html+='<div class="rprog"><div class="rprog-top"><span style="color:'+rCol+'">Live Progress: '+rTxt+'</span><span class="sub">'+distTxt+'</span></div>'+
+        '<div class="rprog-bar"><div class="rprog-dot" style="left:'+pct.toFixed(1)+'%;border-color:'+rCol+'"></div></div>'+
+        '<div class="rprog-lbl"><span>SL</span><span>Entry</span><span>TP1</span><span>TP2</span></div></div>';
+    }
   }
 
   html+='<div class="why-box"><b>Why the candles say '+esc(action)+' here:</b><ul>'+

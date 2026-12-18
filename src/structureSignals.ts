@@ -132,11 +132,13 @@ export function analyzeCandleSignals(
     timeframe?: '5m' | '15m' | '1h';
     spotPrice?: number | null;
     h1Trend?: 'UP' | 'DOWN' | 'FLAT' | null;
+    m15Trend?: 'UP' | 'DOWN' | 'FLAT' | null;
   } = {},
 ): StructureAnalysis {
   const tf = opts.timeframe ?? '5m';
   const structure = analyzeStructure(candles, opts.spotPrice ?? null);
   const h1Trend = opts.h1Trend ?? null;
+  const m15Trend = opts.m15Trend ?? null;
 
   if (candles.length < 22) {
     return {
@@ -343,20 +345,30 @@ export function analyzeCandleSignals(
       const lp = buildLearningProfile(pastCompleted, candles, blockedByLearning);
       const rawConf = found.confidence;
 
-      const isCounter =
+      const isCounterH1 =
         (found.side === 'BUY' && h1Trend === 'DOWN') ||
         (found.side === 'SELL' && h1Trend === 'UP');
+      const isCounterM15 =
+        (found.side === 'BUY' && m15Trend === 'DOWN') ||
+        (found.side === 'SELL' && m15Trend === 'UP');
+      const isDualAligned =
+        (found.side === 'BUY' && h1Trend === 'UP' && m15Trend === 'UP') ||
+        (found.side === 'SELL' && h1Trend === 'DOWN' && m15Trend === 'DOWN');
+
       const patDelta = lp.patternAdjustments[`${found.side}:${found.trigger}`] ?? 0;
-      const counterDelta = isCounter ? -lp.counterTrendPenalty : 0;
-      const adaptedConf = Math.max(40, Math.min(96, Math.round(rawConf + patDelta + counterDelta)));
+      const counterDelta = isCounterH1 ? -lp.counterTrendPenalty : 0;
+      // Dual-HTF protection: penalize fighting BOTH 1H and 15M trends (-10%), reward dual alignment (+4%)
+      const htfDelta = isCounterH1 && isCounterM15 ? -10 : isDualAligned ? 4 : 0;
+      const adaptedConf = Math.max(40, Math.min(96, Math.round(rawConf + patDelta + counterDelta + htfDelta)));
 
       if (rawConf >= 74 && adaptedConf < 74) {
         blockedByLearning++;
-        continue; // Self-learning blocked a repeat mistake!
+        continue; // Self-learning or dual-HTF filter blocked a counter-trend / repeat mistake!
       }
       if (adaptedConf < 74) continue;
 
       found.confidence = adaptedConf;
+      if (isDualAligned) found.reasons.push('1H + 15M both aligned with trade direction (+4% conf)');
       // Apply learned SL wick cushion if recent SLs were quick-wick stop-outs
       if (lp.extraSlAtrBuffer > 0) {
         const extra = r2(lp.extraSlAtrBuffer * locAtr);

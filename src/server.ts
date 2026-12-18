@@ -195,6 +195,7 @@ export function createServer(
         timeframe: tf,
         spotPrice: st.lastTick?.price ?? null,
         h1Trend: st.context.indicators?.h1Trend ?? null,
+        m15Trend: st.context.indicators?.m15Trend ?? null,
       });
       json(res, { symbol: st.symbol, risk: st.risk, candles: chart.candles, analysis }, 200, headOnly, gz);
     } else if (path === '/health') {
