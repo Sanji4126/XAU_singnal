@@ -191,7 +191,7 @@ export function analyzeCandleSignals(
     h1TrendAtEntry: 'UP' | 'DOWN' | 'FLAT' | null;
   }> = [];
   let blockedByLearning = 0;
-  const scanStart = Math.max(6, closedEnd - 60);
+  const scanStart = Math.max(6, closedEnd - 180);
   let lockedUntilIdx = -1;
 
   for (let i = scanStart; i < closedEnd; i++) {
@@ -357,8 +357,9 @@ export function analyzeCandleSignals(
 
       const patDelta = lp.patternAdjustments[`${found.side}:${found.trigger}`] ?? 0;
       const counterDelta = isCounterH1 ? -lp.counterTrendPenalty : 0;
-      // Dual-HTF protection: penalize fighting BOTH 1H and 15M trends (-10%), reward dual alignment (+4%)
-      const htfDelta = isCounterH1 && isCounterM15 ? -10 : isDualAligned ? 4 : 0;
+      // Strict HTF protection: strongly penalize fighting 1H trend (-12% if both 1H & 15M oppose, -8% if 1H opposes), reward dual alignment (+4%)
+      const htfDelta =
+        isCounterH1 && isCounterM15 ? -12 : isCounterH1 ? -8 : isDualAligned ? 4 : 0;
       const adaptedConf = Math.max(40, Math.min(96, Math.round(rawConf + patDelta + counterDelta + htfDelta)));
 
       if (rawConf >= 74 && adaptedConf < 74) {

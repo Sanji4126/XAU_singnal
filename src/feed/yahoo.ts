@@ -111,7 +111,7 @@ export async function fetchYahooCandles(
   const range = pickYahooRange(tf, count);
   const url = yahooChartUrl(symbol, tf, range);
   const res = await fetchFn(url, {
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(20_000),
     headers: { 'User-Agent': USER_AGENT, accept: 'application/json' },
   });
   if (!res.ok) throw new Error(`Yahoo HTTP ${res.status}`);

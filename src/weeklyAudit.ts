@@ -1,5 +1,5 @@
 import type { AppConfig, Candle } from './types.ts';
-import { fetchYahooCandles } from './feed/yahoo.ts';
+import { parseYahooChart, yahooChartUrl } from './feed/yahoo.ts';
 import { buildEdgeScorecard } from './scorecard.ts';
 import type { EdgeScorecard } from './scorecard.ts';
 
@@ -90,16 +90,25 @@ export function evaluateWeeklyAudit(candles: Candle[], cfg: AppConfig): WeeklyAu
 }
 
 /**
- * Fetches ~30 days of 5m Gold candles (Yahoo GC=F) and runs the Weekly Audit.
+ * Fetches ~1 month of 5m Gold candles (Yahoo GC=F, range=1mo for fast reliable response)
+ * and runs the Weekly Audit. Falls back to the live engine's candle buffer if Yahoo fails.
  */
 export async function runWeeklyAudit(
   cfg: AppConfig,
   opts: { fetchFn?: typeof fetch; fallbackCandles?: Candle[] } = {},
 ): Promise<WeeklyAuditResult> {
+  const fetchFn = opts.fetchFn ?? fetch;
   let candles: Candle[] = [];
   try {
-    const fetched = await fetchYahooCandles(cfg.yahooSymbol, '5m', 3500, opts.fetchFn ?? fetch);
-    candles = fetched.candles;
+    // 1mo gives ~5,000-6,000 real M5 Gold bars (~22 trading days) in ~1-2s without hitting 60d timeouts
+    const url = yahooChartUrl(cfg.yahooSymbol, '5m', '1mo');
+    const res = await fetchFn(url, {
+      signal: AbortSignal.timeout(20_000),
+      headers: { 'User-Agent': 'Mozilla/5.0', accept: 'application/json' },
+    });
+    if (res.ok) {
+      candles = parseYahooChart(await res.json()).candles;
+    }
   } catch {
     candles = opts.fallbackCandles ?? [];
   }
