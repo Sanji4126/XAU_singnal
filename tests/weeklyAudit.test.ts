@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYahooChart } from '../src/feed/yahoo.ts';
 import { loadConfig } from '../src/config.ts';
-import { evaluateWeeklyAudit, formatWeeklyAuditReport } from '../src/weeklyAudit.ts';
+import { evaluateWeeklyAudit, formatWeeklyAuditReport, runWeeklyAudit } from '../src/weeklyAudit.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixtureJson = JSON.parse(readFileSync(join(here, 'fixtures', 'yahoo-gc-5m.json'), 'utf8'));
@@ -59,4 +59,24 @@ test('formatWeeklyAuditReport highlights warnings when a setup underperforms', (
   );
   assert.match(html, /CHECK BEFORE MONDAY/);
   assert.match(html, /Trend Pullback underperformed/);
+});
+
+test('runWeeklyAudit unwraps fetchYahooCandles response correctly', async () => {
+  const cfg = loadConfig('.nonexistent-env', {
+    SETUP_ASIAN_SWEEP: 'false',
+    SETUP_ASIA_PULLBACK: 'false',
+    SETUP_PDH_PDL_SWEEP: 'false',
+    SETUP_VWAP_PULLBACK: 'false',
+    SETUP_NY_ORB: 'true',
+    SETUP_EMA_SCALP: 'true',
+  });
+  const fakeFetch = (async () =>
+    new Response(JSON.stringify(fixtureJson), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as unknown as typeof fetch;
+
+  const res = await runWeeklyAudit(cfg, { fetchFn: fakeFetch });
+  assert.equal(res.scorecard.bars, realM5.length);
+  assert.match(res.reportHtml, /Weekly Gold Strategy Audit/);
 });

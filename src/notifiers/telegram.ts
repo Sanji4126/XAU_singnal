@@ -273,8 +273,13 @@ export function createTelegramCommands(opts: {
         await sendTelegramText(opts.token, opts.chatId, 'Weekly audit is not enabled on this instance.', fetchFn);
       } else {
         await sendTelegramText(opts.token, opts.chatId, '⏳ Running Gold strategy health audit (~10s)…', fetchFn);
-        const report = await opts.runAudit();
-        await sendTelegramText(opts.token, opts.chatId, report, fetchFn);
+        try {
+          const report = await opts.runAudit();
+          await sendTelegramText(opts.token, opts.chatId, report, fetchFn);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          await sendTelegramText(opts.token, opts.chatId, `⚠️ Audit failed: ${esc(msg)}`, fetchFn);
+        }
       }
     } else if (cmd === '/last') {
       const latest = opts.getState().signals[0];

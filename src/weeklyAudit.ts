@@ -98,7 +98,8 @@ export async function runWeeklyAudit(
 ): Promise<WeeklyAuditResult> {
   let candles: Candle[] = [];
   try {
-    candles = await fetchYahooCandles(cfg.yahooSymbol, '5m', 4500, opts.fetchFn ?? fetch);
+    const fetched = await fetchYahooCandles(cfg.yahooSymbol, '5m', 3500, opts.fetchFn ?? fetch);
+    candles = fetched.candles;
   } catch {
     candles = opts.fallbackCandles ?? [];
   }
