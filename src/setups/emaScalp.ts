@@ -26,6 +26,9 @@ export function detectEmaScalp(ctx: StrategyContext): SetupCandidate | null {
   if (!indicators || indicators.atr === null || indicators.atr <= 0) return null;
   if (indicators.h1Trend !== 'UP' && indicators.h1Trend !== 'DOWN') return null;
 
+  // Require real trend strength (ADX >= 27) — 71-day Gold math showed 0% WR on borderline ADX 25-26.9
+  if (ctx.regime.adx !== null && ctx.regime.adx < 27) return null;
+
   const utcMin = zonedParts(now, UTC).minutes;
   if (!inWindow(utcMin, sc.startUtc, sc.endUtc)) return null;
 
@@ -38,7 +41,8 @@ export function detectEmaScalp(ctx: StrategyContext): SetupCandidate | null {
   const f = fast[i];
   const fPrev = fast[i - 1];
   const s = slow[i];
-  if (!Number.isFinite(f) || !Number.isFinite(fPrev) || !Number.isFinite(s)) return null;
+  const sPrev = slow[i - 1];
+  if (!Number.isFinite(f) || !Number.isFinite(fPrev) || !Number.isFinite(s) || !Number.isFinite(sPrev)) return null;
 
   const atr = indicators.atr;
   const gap = Math.abs(f - s);
@@ -56,8 +60,8 @@ export function detectEmaScalp(ctx: StrategyContext): SetupCandidate | null {
   const microLow = Math.min(prev.low, last.low);
   const microHigh = Math.max(prev.high, last.high);
 
-  // BUY scalp: H1 UP, rising EMA9 > EMA21, wick dipped into EMA9..EMA21 zone, bullish close > EMA9
-  if (indicators.h1Trend === 'UP' && f > s && f > fPrev) {
+  // BUY scalp: H1 UP, rising EMA9 > EMA21 (with EMA21 not rolling down), wick dipped into EMA9..EMA21 zone
+  if (indicators.h1Trend === 'UP' && f > s && f > fPrev && s >= sPrev) {
     if (rsi !== null && (rsi < 45 || rsi > 70)) return null;
     const touchedZone = last.low <= f && last.low >= s - 0.35 * atr;
     if (touchedZone && last.close > f && last.close > last.open) {
@@ -89,8 +93,8 @@ export function detectEmaScalp(ctx: StrategyContext): SetupCandidate | null {
     }
   }
 
-  // SELL scalp: H1 DOWN, falling EMA9 < EMA21, wick rallied into EMA9..EMA21 zone, bearish close < EMA9
-  if (indicators.h1Trend === 'DOWN' && f < s && f < fPrev) {
+  // SELL scalp: H1 DOWN, falling EMA9 < EMA21 (with EMA21 not rolling up), wick rallied into EMA9..EMA21 zone
+  if (indicators.h1Trend === 'DOWN' && f < s && f < fPrev && s <= sPrev) {
     if (rsi !== null && (rsi < 30 || rsi > 55)) return null;
     const touchedZone = last.high >= f && last.high <= s + 0.35 * atr;
     if (touchedZone && last.close < f && last.close < last.open) {

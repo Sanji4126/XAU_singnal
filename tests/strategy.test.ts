@@ -328,6 +328,15 @@ describe('strategy & setups', () => {
       false,
     );
 
+    // Borderline weak ADX (< 27) -> blocked for EMA_SCALP
+    assert.equal(
+      evaluateSetups({
+        ...ctx,
+        regime: { ...regime, adx: 26 },
+      }).some((c) => c.setup === 'EMA_SCALP'),
+      false,
+    );
+
     // Huge wick making SL > maxSlUsd ($6) -> skipped
     const wideM5 = [
       ...m5.slice(0, -1),
