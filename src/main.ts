@@ -57,7 +57,7 @@ async function main(): Promise<void> {
     console.warn(`[config] WARNING: ${w}`);
   }
 
-  const engine = createEngine(cfg);
+  const engine = createEngine(cfg, { paperFilePath: 'logs/paper-account.json' });
 
   const notifiers: Notifier[] = [createConsoleNotifier(), createLogNotifier(cfg.logFile)];
   if (cfg.telegramToken && cfg.telegramChatId) {
@@ -100,6 +100,7 @@ async function main(): Promise<void> {
           getNewsEvents: () => engine.getNewsEvents?.() ?? [],
           runAudit: runAuditReport,
           runBrief: runAiBrief,
+          resetPaper: (bal) => engine.resetPaperAccount!(bal),
           newsCurrencies: cfg.newsCurrencies,
           newsImpacts: cfg.newsImpacts,
         })

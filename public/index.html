@@ -393,6 +393,14 @@ canvas{width:100%;height:100%;display:block;cursor:crosshair}
             </div>
           </div>
         </div>
+
+        <div class="card">
+          <div class="ctitle">
+            <h2>💰 $20 Live Paper Account</h2>
+            <button type="button" class="btn" id="resetPaperBtn" title="Reset paper account back to $20.00">↺ Reset $20</button>
+          </div>
+          <div id="paperBody"><div class="empty">Starting at $20.00 — auto-trades every live bot signal…</div></div>
+        </div>
       </div>
     </section>
 
@@ -1022,10 +1030,48 @@ cv.addEventListener('pointerleave',function(){drag.on=false;hoverIdx=-1;redraw()
 cv.addEventListener('wheel',function(e){e.preventDefault();barCount=Math.max(18,Math.min(160,barCount+(e.deltaY>0?8:-8)));redraw()},{passive:false});
 window.addEventListener('resize',redraw);
 
+function renderPaper(){
+  var box=$('paperBody'),p=st.paper;
+  if(!box)return;
+  if(!p){box.innerHTML='<div class="empty">Waiting for paper account…</div>';return}
+  var sgn=p.netProfitUsd>=0?'+':'';
+  var col=p.netProfitUsd>0?'ok':(p.netProfitUsd<0?'bad':'');
+  var html='<div class="sgrid">'+
+    '<div class="sbox"><div class="sbox-l">Equity</div><div class="sbox-v">$'+p.equity.toFixed(2)+'</div></div>'+
+    '<div class="sbox"><div class="sbox-l">Net Profit</div><div class="sbox-v '+col+'">'+sgn+'$'+p.netProfitUsd.toFixed(2)+' ('+sgn+p.netProfitPct.toFixed(1)+'%)</div></div>'+
+    '<div class="sbox"><div class="sbox-l">Record</div><div class="sbox-v">'+p.wins+'W / '+p.losses+'L'+(p.totalTrades?' · '+p.winRatePct.toFixed(0)+'%':'')+'</div></div>'+
+  '</div>';
+  if(p.openPositions&&p.openPositions.length){
+    html+='<div style="margin-top:8px;display:flex;flex-direction:column;gap:5px">'+p.openPositions.map(function(pos){
+      var fs=pos.floatingPnlUsd>=0?'+':'',fc=pos.floatingPnlUsd>=0?'var(--up)':'var(--dn)';
+      return '<div class="pchk good"><span><b>OPEN '+esc(pos.side)+'</b> '+esc(setupLabel(pos.setup))+' ('+pos.remainingLots.toFixed(2)+'L)</span><span style="color:'+fc+';font-weight:800">'+fs+'$'+pos.floatingPnlUsd.toFixed(2)+'</span></div>';
+    }).join('')+'</div>';
+  }
+  if(p.closedTrades&&p.closedTrades.length){
+    html+='<div style="margin-top:8px;display:flex;flex-direction:column;gap:5px">'+p.closedTrades.slice(0,3).map(function(tr){
+      var ts=tr.pnlUsd>=0?'+':'',tc=tr.pnlUsd>0?'var(--up)':(tr.pnlUsd<0?'var(--dn)':'var(--mut)');
+      return '<div class="hitem '+esc(tr.side)+'" style="padding:7px 9px"><div class="hrow"><span style="font-size:12px"><b>'+esc(tr.side)+'</b> '+esc(setupLabel(tr.setup))+' · '+esc(tr.status)+'</span><span style="font-size:12px;font-weight:800;color:'+tc+'">'+ts+'$'+tr.pnlUsd.toFixed(2)+' <span class="sub">($'+tr.balanceAfter.toFixed(2)+')</span></span></div></div>';
+    }).join('')+'</div>';
+  }else if(!p.openPositions||!p.openPositions.length){
+    html+='<div class="sub" style="margin-top:8px;text-align:center">Auto-trades every live signal from $'+p.startBalance.toFixed(2)+' (1% risk · realistic spread).</div>';
+  }
+  box.innerHTML=html;
+}
+function refreshPaper(){
+  fetch('/api/paper').then(function(r){return r.json()}).then(function(p){if(p){st.paper=p;renderPaper()}}).catch(function(){});
+}
+var rpb=$('resetPaperBtn');
+if(rpb)rpb.addEventListener('click',function(){
+  fetch('/api/paper/reset',{method:'POST'}).then(function(r){return r.json()}).then(function(p){
+    if(p){st.paper=p;renderPaper();showToast('Paper account reset to $20.00')}
+  }).catch(function(){});
+});
+
 function renderAll(){
   renderHeader();
   renderZonesStrip();
   renderSetup();
+  renderPaper();
   renderHistory();
   if(st.risk){
     $('riskInfo').textContent='$'+st.risk.accountBalance+' · '+st.risk.riskPct+'% risk · contract '+st.risk.contractSize;
@@ -1043,6 +1089,7 @@ function applyState(s){
   st.candles=(s.candles||[]).slice(-CAP);st.context=s.context||st.context;
   st.structure=s.structure||(s.context&&s.context.structure)||st.structure;
   st.signals=s.signals||[];st.risk=s.risk||st.risk;st.historyLoaded=!!s.historyLoaded;
+  if(s.paper)st.paper=s.paper;
   st.signals.forEach(function(sig){seen[sig.id]=1});
   if(viewTf==='5m'){viewCandles=st.candles.slice();viewStructure=st.structure}
   renderAll();
@@ -1069,12 +1116,12 @@ function connect(){
   es.addEventListener('signal',function(e){
     var s=JSON.parse(e.data);st.signals.unshift(s);if(st.signals.length>50)st.signals.pop();
     if(!seen[s.id]){seen[s.id]=1;$('cSl').value=s.slDistance.toFixed(1);updateCalc();beep(s.side);showToast(s.side+' '+setupLabel(s.setup)+' @ '+fmt(s.entry))}
-    renderAll();
+    renderAll();refreshPaper();
   });
   es.addEventListener('signal_update',function(e){
     var s=JSON.parse(e.data);
     for(var i=0;i<st.signals.length;i++){if(st.signals[i].id===s.id){st.signals[i]=s;break}}
-    renderAll();
+    renderAll();refreshPaper();
   });
   es.addEventListener('status',function(e){var d=JSON.parse(e.data);st.connected=!!d.connected;renderHeader()});
   es.onerror=function(){st.connected=false;renderHeader()};
@@ -1082,6 +1129,7 @@ function connect(){
 fetch('/api/state').then(function(r){return r.json()}).then(applyState).catch(function(){});
 connect();
 setInterval(updateLiveSetupBits,1000);
+setInterval(function(){if(st.paper&&st.paper.openPositions&&st.paper.openPositions.length)refreshPaper()},5000);
 })();
 </script>
 </body>

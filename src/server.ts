@@ -135,6 +135,10 @@ export function createServer(
       return json(res, { error: 'bad request' }, 400);
     }
     if (path.includes('\0') || path.includes('..')) return json(res, { error: 'forbidden' }, 403);
+    if (req.method === 'POST' && path === '/api/paper/reset') {
+      const snap = engine.resetPaperAccount ? engine.resetPaperAccount(20) : null;
+      return json(res, snap, 200, false, false);
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, { error: 'method not allowed' }, 405);
     const headOnly = req.method === 'HEAD';
     const gz = acceptsGzip(req);
@@ -178,6 +182,8 @@ export function createServer(
       json(res, answerCopilotQuestion(q, engine.getState()), 200, headOnly, gz);
     } else if (path === '/api/scorecard') {
       json(res, engine.getScorecard ? engine.getScorecard() : null, 200, headOnly, gz);
+    } else if (path === '/api/paper') {
+      json(res, engine.getPaperAccount ? engine.getPaperAccount() : null, 200, headOnly, gz);
     } else if (path === '/api/candles') {
       const parsed = new URL(req.url ?? '/api/candles', 'http://localhost');
       const tfRaw = parsed.searchParams.get('tf');

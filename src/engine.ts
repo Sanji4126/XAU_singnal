@@ -28,6 +28,8 @@ import { analyzeStructure } from './structure.ts';
 import { evaluateGatekeeper } from './gatekeeper.ts';
 import { buildEdgeScorecard } from './scorecard.ts';
 import type { EdgeScorecard } from './scorecard.ts';
+import { createPaperAccount } from './paperAccount.ts';
+import type { PaperAccountSnapshot } from './paperAccount.ts';
 
 export interface Engine {
   start(): Promise<void>;
@@ -36,6 +38,8 @@ export interface Engine {
   getState(): AppState;
   getContext(): MarketContext;
   getScorecard?(): EdgeScorecard;
+  getPaperAccount?(): PaperAccountSnapshot;
+  resetPaperAccount?(startBalance?: number): PaperAccountSnapshot;
   getChartData?(tf: '5m' | '15m' | '1h'): { timeframe: '5m' | '15m' | '1h'; candles: Candle[]; structure: MarketStructure };
   onTick(l: (t: Tick) => void): () => void;
   onCandle(l: (c: Candle, closed: boolean) => void): () => void;
@@ -65,12 +69,22 @@ export function createEngine(
     calendar?: CalendarSource | null;
     now?: () => number;
     fetchFn?: typeof fetch;
+    paperFilePath?: string | null;
+    paperStartBalance?: number;
   } = {},
 ): Engine {
   const bus = createSignalBus(50);
   const builder = createCandleBuilder(cfg.timeframe, 1500);
   const riskTracker = createDailyRiskTracker(cfg.risk);
   const nowFn = deps.now ?? (() => Date.now());
+  const paperStart =
+    deps.paperStartBalance ?? (Number(process.env.PAPER_START_BALANCE) > 0 ? Number(process.env.PAPER_START_BALANCE) : 20);
+  const paper = createPaperAccount({
+    startBalance: paperStart,
+    risk: cfg.risk,
+    filePath: deps.paperFilePath ?? null,
+    now: nowFn,
+  });
 
   const tickL = new Set<(t: Tick) => void>();
   const candleL = new Set<(c: Candle, closed: boolean) => void>();
@@ -184,11 +198,13 @@ export function createEngine(
       if (!connected) setConnected(true);
 
       // Update active virtual trades on every tick
+      paper.onTick(tick.price, tick.time);
       for (const sig of bus.history()) {
         if (sig.status !== 'OPEN' && sig.status !== 'TP1') continue;
         const updated = trackSignalOnTick(sig, tick.price, tick.time, cfg.risk);
         if (updated) {
           bus.replace(updated);
+          paper.onSignalUpdate(updated, tick.price);
           if (
             updated.status === 'TP2' ||
             updated.status === 'SL' ||
@@ -334,6 +350,7 @@ export function createEngine(
             };
 
             bus.publish(tracked);
+            paper.onSignal(tracked);
             riskTracker.recordSignal(cand.setup, ctxNow);
           }
         }
@@ -490,6 +507,12 @@ export function createEngine(
       const structure = analyzeStructure(series, lastTick?.price ?? null);
       return { timeframe: tf, candles: series, structure };
     },
+    getPaperAccount() {
+      return paper.snapshot();
+    },
+    resetPaperAccount(startBalance?: number) {
+      return paper.reset(startBalance);
+    },
     getState(): AppState {
       const closed = builder.candles().slice(-STATE_CANDLES);
       const cur = builder.current();
@@ -515,6 +538,7 @@ export function createEngine(
         warnings: cfg.warnings.slice(),
         historyLoaded,
         structure: context.structure ?? null,
+        paper: paper.snapshot(),
       };
     },
     onTick(l) {

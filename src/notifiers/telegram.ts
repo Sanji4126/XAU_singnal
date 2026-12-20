@@ -1,4 +1,6 @@
 import type { AppState, DxyVerdict, NewsEvent, Notifier, SetupName, Signal, TrackedSignal } from '../types.ts';
+import { formatPaperAccountTelegram } from '../paperAccount.ts';
+import type { PaperAccountSnapshot } from '../paperAccount.ts';
 
 function esc(s: string): string {
   return s
@@ -247,6 +249,7 @@ export function createTelegramCommands(opts: {
   getNewsEvents?: () => NewsEvent[];
   runAudit?: () => Promise<string>;
   runBrief?: () => Promise<string>;
+  resetPaper?: (startBalance?: number) => PaperAccountSnapshot;
   newsCurrencies?: string[];
   newsImpacts?: string[];
   fetchFn?: typeof fetch;
@@ -269,6 +272,24 @@ export function createTelegramCommands(opts: {
       await sendTelegramText(opts.token, opts.chatId, msg, fetchFn);
     } else if (cmd === '/stats') {
       await sendTelegramText(opts.token, opts.chatId, formatStatsReply(opts.getState()), fetchFn);
+    } else if (cmd === '/paper') {
+      const parts = text.trim().split(/\s+/);
+      const sub = parts[1]?.toLowerCase();
+      if (sub === 'reset' && opts.resetPaper) {
+        const customBal = Number(parts[2]);
+        const bal = Number.isFinite(customBal) && customBal >= 5 && customBal <= 100000 ? customBal : 20;
+        const snap = opts.resetPaper(bal);
+        await sendTelegramText(
+          opts.token,
+          opts.chatId,
+          `🔄 Paper account reset to <b>$${snap.startBalance.toFixed(2)}</b>.\n\n${formatPaperAccountTelegram(snap)}`,
+          fetchFn,
+        );
+      } else {
+        const paper = opts.getState().paper;
+        const msg = paper ? formatPaperAccountTelegram(paper) : 'Paper trading simulator is not enabled.';
+        await sendTelegramText(opts.token, opts.chatId, msg, fetchFn);
+      }
     } else if (cmd === '/audit') {
       if (!opts.runAudit) {
         await sendTelegramText(opts.token, opts.chatId, 'Weekly audit is not enabled on this instance.', fetchFn);
@@ -310,7 +331,7 @@ export function createTelegramCommands(opts: {
       await sendTelegramText(
         opts.token,
         opts.chatId,
-        '<b>Commands</b>\n/status — price, session, regime, news, daily risk\n/brief — AI Gold news &amp; session briefing\n/stats — win rate, TP/SL breakdown &amp; total R\n/audit — run 30-day Gold strategy health check\n/news — upcoming FOMC / CPI / PPI / NFP USD news\n/last — latest signal\n/help — this message',
+        '<b>Commands</b>\n/status — price, session, regime, news, daily risk\n/paper — live $20 virtual paper trading account &amp; profit\n/brief — AI Gold news &amp; session briefing\n/stats — win rate, TP/SL breakdown &amp; total R\n/audit — run 30-day Gold strategy health check\n/news — upcoming FOMC / CPI / PPI / NFP USD news\n/last — latest signal\n/help — this message',
         fetchFn,
       );
     }

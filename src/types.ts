@@ -465,6 +465,7 @@ export interface AppState {
   warnings: string[]; // config + runtime warnings
   historyLoaded: boolean; // false → indicators still warming up
   structure?: MarketStructure | null;
+  paper?: import('./paperAccount.ts').PaperAccountSnapshot;
 }
 
 /**
