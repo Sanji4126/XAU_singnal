@@ -3,6 +3,7 @@ import { networkInterfaces } from 'node:os';
 import { loadConfig, readEnvFile } from './config.ts';
 import { ensureNodeProxyRelaunch } from './proxy.ts';
 import { createWeeklyAuditScheduler, runWeeklyAudit } from './weeklyAudit.ts';
+import { createAiBriefScheduler, generateAiGoldBrief } from './aiBrief.ts';
 import { createEngine } from './engine.ts';
 import { createServer } from './server.ts';
 import {
@@ -80,6 +81,16 @@ async function main(): Promise<void> {
     return res.reportHtml;
   };
 
+  const runAiBrief = cfg.geminiApiKey
+    ? async (): Promise<string> =>
+        generateAiGoldBrief({
+          apiKey: cfg.geminiApiKey!,
+          model: cfg.geminiModel,
+          state: engine.getState(),
+          events: engine.getNewsEvents?.() ?? [],
+        })
+    : undefined;
+
   const tgCommands =
     cfg.telegramToken && cfg.telegramChatId
       ? createTelegramCommands({
@@ -88,11 +99,24 @@ async function main(): Promise<void> {
           getState: () => engine.getState(),
           getNewsEvents: () => engine.getNewsEvents?.() ?? [],
           runAudit: runAuditReport,
+          runBrief: runAiBrief,
           newsCurrencies: cfg.newsCurrencies,
           newsImpacts: cfg.newsImpacts,
         })
       : null;
   tgCommands?.start();
+
+  const aiBriefScheduler =
+    cfg.telegramToken && cfg.telegramChatId && runAiBrief
+      ? createAiBriefScheduler({
+          onBrief: async (slot) => {
+            const brief = await runAiBrief();
+            const label = slot === 'LONDON' ? 'Pre-London Open (1:45 PM)' : 'Pre-NY Open (8:00 PM)';
+            await sendTelegramText(cfg.telegramToken!, cfg.telegramChatId!, `⏰ <b>${label}</b>\n${brief}`);
+          },
+        })
+      : null;
+  aiBriefScheduler?.start();
 
   const weeklyAudit =
     cfg.telegramToken && cfg.telegramChatId
@@ -177,6 +201,7 @@ async function main(): Promise<void> {
     stopping = true;
     console.log('\nShutting down...');
     try {
+      aiBriefScheduler?.stop();
       weeklyAudit?.stop();
       tgCommands?.stop();
       engine.stop();

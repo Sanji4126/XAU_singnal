@@ -295,6 +295,8 @@ export function loadConfig(envPath: string = '.env', env: Record<string, string 
     newsImpacts: list('NEWS_IMPACTS', ['High']),
     telegramToken: telegramToken && telegramChatId ? telegramToken : undefined,
     telegramChatId: telegramToken && telegramChatId ? telegramChatId : undefined,
+    geminiApiKey: g('GEMINI_API_KEY'),
+    geminiModel: g('GEMINI_MODEL') ?? 'gemini-2.5-flash',
     publicUrl: g('PUBLIC_URL'),
     logFile: g('SIGNAL_LOG') ?? 'signals.jsonl',
     strategy,

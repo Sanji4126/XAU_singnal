@@ -246,6 +246,7 @@ export function createTelegramCommands(opts: {
   getState: () => AppState;
   getNewsEvents?: () => NewsEvent[];
   runAudit?: () => Promise<string>;
+  runBrief?: () => Promise<string>;
   newsCurrencies?: string[];
   newsImpacts?: string[];
   fetchFn?: typeof fetch;
@@ -281,6 +282,24 @@ export function createTelegramCommands(opts: {
           await sendTelegramText(opts.token, opts.chatId, `⚠️ Audit failed: ${esc(msg)}`, fetchFn);
         }
       }
+    } else if (cmd === '/brief') {
+      if (!opts.runBrief) {
+        await sendTelegramText(
+          opts.token,
+          opts.chatId,
+          'AI Briefing is not enabled yet. Add <b>GEMINI_API_KEY</b> in Render Environment to turn it on.',
+          fetchFn,
+        );
+      } else {
+        await sendTelegramText(opts.token, opts.chatId, '🧠 Writing AI Gold briefing (~3s)…', fetchFn);
+        try {
+          const brief = await opts.runBrief();
+          await sendTelegramText(opts.token, opts.chatId, brief, fetchFn);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          await sendTelegramText(opts.token, opts.chatId, `⚠️ AI Brief failed: ${esc(msg)}`, fetchFn);
+        }
+      }
     } else if (cmd === '/last') {
       const latest = opts.getState().signals[0];
       const msg = latest
@@ -291,7 +310,7 @@ export function createTelegramCommands(opts: {
       await sendTelegramText(
         opts.token,
         opts.chatId,
-        '<b>Commands</b>\n/status — price, session, regime, news, daily risk\n/stats — win rate, TP/SL breakdown &amp; total R\n/audit — run 30-day Gold strategy health check\n/news — upcoming FOMC / CPI / PPI / NFP USD news\n/last — latest signal\n/help — this message',
+        '<b>Commands</b>\n/status — price, session, regime, news, daily risk\n/brief — AI Gold news &amp; session briefing\n/stats — win rate, TP/SL breakdown &amp; total R\n/audit — run 30-day Gold strategy health check\n/news — upcoming FOMC / CPI / PPI / NFP USD news\n/last — latest signal\n/help — this message',
         fetchFn,
       );
     }

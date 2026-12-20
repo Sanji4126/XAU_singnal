@@ -378,6 +378,8 @@ export interface AppConfig {
   newsImpacts: string[]; // ['High']
   telegramToken?: string;
   telegramChatId?: string;
+  geminiApiKey?: string;
+  geminiModel?: string;
   publicUrl?: string; // optional link included in Telegram (e.g. http://192.168.1.10:3000)
   logFile: string;
   strategy: StrategyConfig;
