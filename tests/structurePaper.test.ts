@@ -1,0 +1,71 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createStructurePaperTracker } from '../src/structurePaper.ts';
+import { DEFAULT_RISK } from '../src/config.ts';
+import type { CandleSignalItem } from '../src/structureSignals.ts';
+
+const RISK = { ...DEFAULT_RISK, accountBalance: 20, riskPct: 1, contractSize: 1, minLot: 0.01 };
+
+function makeSetup(overrides: Partial<CandleSignalItem> = {}): CandleSignalItem {
+  return {
+    id: 'm5-1',
+    time: 1_797_823_000_000,
+    side: 'BUY',
+    label: 'Sweep ↑ Reversal',
+    confidence: 78,
+    entry: 3650.0,
+    stopLoss: 3646.0,
+    tp1: 3654.0,
+    tp2: 3657.2,
+    slDistance: 4.0,
+    rr: 1.8,
+    outcome: 'OPEN',
+    reasons: ['Swept low'],
+    ...overrides,
+  };
+}
+
+describe('structurePaper (live forward-only 1-day $20 tracker)', () => {
+  it('ignores old historical signals and records only real live signals that fire today', () => {
+    const t0 = Date.parse('2026-12-21T03:00:00Z'); // 10:00 GMT+7
+    const tracker = createStructurePaperTracker({ startBalance: 20, risk: RISK, now: () => t0 });
+
+    // Historical candle from 2 hours before start -> MUST be ignored
+    tracker.onLiveSetup(makeSetup({ id: 'old-1', time: t0 - 2 * 3600_000 }), t0);
+    assert.equal(tracker.snapshot(t0).tradesCount, 0);
+    assert.equal(tracker.snapshot(t0).openPosition, null);
+    assert.equal(tracker.snapshot(t0).balance, 20);
+
+    // Real live signal fires now -> opens 1 position
+    tracker.onLiveSetup(makeSetup({ id: 'live-1', time: t0 }), t0);
+    assert.ok(tracker.snapshot(t0).openPosition);
+    assert.equal(tracker.snapshot(t0).tradesCount, 0);
+
+    // Price hits TP1 (3654) then TP2 (3657.2) -> records 1 real trade!
+    tracker.onTick(3654.0, t0 + 60_000);
+    assert.equal(tracker.snapshot(t0 + 60_000).openPosition?.tp1Hit, true);
+    tracker.onTick(3657.2, t0 + 120_000);
+    const snap = tracker.snapshot(t0 + 120_000);
+    assert.equal(snap.openPosition, null);
+    assert.equal(snap.tradesCount, 1);
+    assert.equal(snap.wins, 1);
+    assert.ok(snap.balance > 20);
+  });
+
+  it('auto-resets to $20.00 and 0 trades on a new day (1-day duration)', () => {
+    const day1 = Date.parse('2026-12-21T10:00:00Z'); // Dec 21 17:00 GMT+7
+    const day2 = Date.parse('2026-12-21T17:05:00Z'); // Dec 22 00:05 GMT+7
+    const tracker = createStructurePaperTracker({ startBalance: 20, risk: RISK, now: () => day1 });
+
+    tracker.onLiveSetup(makeSetup({ id: 'd1-1', time: day1 }), day1);
+    tracker.onTick(3646.0, day1 + 60_000); // SL
+    assert.equal(tracker.snapshot(day1 + 60_000).tradesCount, 1);
+    assert.equal(tracker.snapshot(day1 + 60_000).losses, 1);
+
+    // Next day -> clean $20.00 reset!
+    const snap2 = tracker.snapshot(day2);
+    assert.equal(snap2.tradesCount, 0);
+    assert.equal(snap2.balance, 20);
+    assert.equal(snap2.losses, 0);
+  });
+});

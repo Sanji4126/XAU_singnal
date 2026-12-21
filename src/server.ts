@@ -8,6 +8,7 @@ import type { AppConfig, SseEventName, Tick } from './types.ts';
 import type { Engine } from './engine.ts';
 import { answerCopilotQuestion } from './assistant.ts';
 import { analyzeCandleSignals } from './structureSignals.ts';
+import { createStructurePaperTracker } from './structurePaper.ts';
 
 const MAX_SSE_BUFFER_BYTES = 1024 * 1024; // 1 MB backpressure limit
 const TICK_MIN_INTERVAL_MS = 500; // <= 2 ticks/s per SSE client
@@ -27,6 +28,10 @@ export function createServer(
   const clients = new Set<SseClient>();
   const unsubs: Array<() => void> = [];
   const staticCache = new Map<string, { mtimeMs: number; raw: Buffer; gz: Buffer }>();
+  const structurePaper = createStructurePaperTracker({
+    startBalance: Number(process.env.PAPER_START_BALANCE) > 0 ? Number(process.env.PAPER_START_BALANCE) : 20,
+    risk: cfg.risk,
+  });
   let keepalive: ReturnType<typeof setInterval> | null = null;
 
   function dropClient(client: SseClient): void {
@@ -139,6 +144,9 @@ export function createServer(
       const snap = engine.resetPaperAccount ? engine.resetPaperAccount(20) : null;
       return json(res, snap, 200, false, false);
     }
+    if (req.method === 'POST' && path === '/api/structure-paper/reset') {
+      return json(res, structurePaper.reset(20), 200, false, false);
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, { error: 'method not allowed' }, 405);
     const headOnly = req.method === 'HEAD';
     const gz = acceptsGzip(req);
@@ -203,7 +211,16 @@ export function createServer(
         h1Trend: st.context.indicators?.h1Trend ?? null,
         m15Trend: st.context.indicators?.m15Trend ?? null,
       });
-      json(res, { symbol: st.symbol, risk: st.risk, candles: chart.candles, analysis }, 200, headOnly, gz);
+      if (tf === '5m') {
+        structurePaper.onLiveSetup(analysis.activeSetup, Date.now());
+      }
+      json(
+        res,
+        { symbol: st.symbol, risk: st.risk, candles: chart.candles, analysis, structurePaper: structurePaper.snapshot() },
+        200,
+        headOnly,
+        gz,
+      );
     } else if (path === '/health') {
       const st = engine.getState();
       json(res, { ok: true, feed: st.feed, connected: st.connected, historyLoaded: st.historyLoaded }, 200, headOnly, gz);
@@ -217,8 +234,28 @@ export function createServer(
   return {
     listen(): Promise<void> {
       return new Promise((resolveP, reject) => {
-        unsubs.push(engine.onTick((t) => broadcastTick(t)));
-        unsubs.push(engine.onCandle((candle, closed) => broadcast('candle', { candle, closed })));
+        unsubs.push(
+          engine.onTick((t) => {
+            structurePaper.onTick(t.price, t.time);
+            broadcastTick(t);
+          }),
+        );
+        unsubs.push(
+          engine.onCandle((candle, closed) => {
+            if (closed) {
+              const st = engine.getState();
+              const chart = engine.getChartData ? engine.getChartData('5m') : { candles: st.candles };
+              const analysis = analyzeCandleSignals(chart.candles, {
+                timeframe: '5m',
+                spotPrice: st.lastTick?.price ?? candle.close,
+                h1Trend: st.context.indicators?.h1Trend ?? null,
+                m15Trend: st.context.indicators?.m15Trend ?? null,
+              });
+              structurePaper.onLiveSetup(analysis.activeSetup, Date.now());
+            }
+            broadcast('candle', { candle, closed });
+          }),
+        );
         unsubs.push(engine.bus.subscribe((s) => broadcast('signal', s)));
         unsubs.push(engine.onSignalUpdate((s) => broadcast('signal_update', s)));
         unsubs.push(engine.onContext((ctx) => broadcast('context', ctx)));

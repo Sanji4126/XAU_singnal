@@ -321,10 +321,10 @@ details.hist-wrap[open] summary{margin-bottom:12px}
 
         <div class="card">
           <div class="ctitle">
-            <h2>💰 $20 Paper Account (Structure)</h2>
-            <span class="sub" id="paperTfLbl">5M Sim</span>
+            <h2>💰 $20 Real Today Record (1-Day)</h2>
+            <button type="button" class="btn" id="resetPaperBtn" title="Reset today's $20 paper record">↺ Reset $20</button>
           </div>
-          <div id="paperBody"><div class="sub">Simulating $20.00 across structure signals…</div></div>
+          <div id="paperBody"><div class="sub">Starting at $20.00 — recording real live signals today only…</div></div>
         </div>
 
         <div class="card">
@@ -363,7 +363,7 @@ details.hist-wrap[open] summary{margin-bottom:12px}
 (function(){
 'use strict';
 var $=function(id){return document.getElementById(id)};
-var viewTf='5m',candles=[],analysis=null,riskCfg={accountBalance:10,riskPct:1,pointSize:0.01,contractSize:1},symbol='XAUUSDc';
+var viewTf='5m',candles=[],analysis=null,structurePaper=null,riskCfg={accountBalance:10,riskPct:1,pointSize:0.01,contractSize:1},symbol='XAUUSDc';
 var selectedSigId=null,barCount=48,panOffset=0,hoverIdx=-1,activeTab='chart',prevPrice=null;
 var showOb=true,showTags=true,showFvg=true,showEma=false;
 var emaCache={key:'',e9:[],e21:[]};
@@ -540,73 +540,42 @@ function renderSignal(){
 }
 
 function renderPaper(){
-  var box=$('paperBody'),lbl=$('paperTfLbl');
-  if(!box||!analysis)return;
-  if(lbl)lbl.textContent=viewTf.toUpperCase()+' · 1% Risk';
-  var startBal=20,bal=startBal,cs=riskCfg.contractSize||1,spread=0.25;
-  var all=(analysis.recentSignals||[]).slice().reverse(); // oldest -> newest
-  var wins=0,losses=0,closedLog=[];
-  for(var i=0;i<all.length;i++){
-    var s=all[i];
-    if(s.outcome!=='TP2'&&s.outcome!=='BE'&&s.outcome!=='SL')continue;
-    var slDist=Math.max(0.5,s.slDistance||Math.abs(s.entry-s.stopLoss));
-    var targetRisk=bal*0.01;
-    var lots=Math.max(0.01,Math.floor((targetRisk/(slDist*cs))*100)/100);
-    var spreadUsd=lots*spread*cs;
-    var pnl=0;
-    if(s.outcome==='TP2'){
-      // 50% closed at TP1 (1.0R), 50% at TP2 (1.8R) -> 1.4R avg minus spread
-      pnl=(0.5*Math.abs(s.tp1-s.entry)+0.5*Math.abs(s.tp2-s.entry))*lots*cs-spreadUsd;
-      wins++;
-    }else if(s.outcome==='BE'){
-      // 50% closed at TP1 (1.0R), 50% at Entry (0R) -> 0.5R minus spread
-      pnl=(0.5*Math.abs(s.tp1-s.entry))*lots*cs-spreadUsd;
-      wins++;
-    }else{
-      pnl=-(slDist*lots*cs)-spreadUsd;
-      losses++;
-    }
-    bal=Math.round((bal+pnl)*100)/100;
-    closedLog.unshift({side:s.side,label:s.label,outcome:s.outcome,pnl:pnl,bal:bal,lots:lots});
+  var box=$('paperBody'),p=structurePaper;
+  if(!box)return;
+  if(!p){box.innerHTML='<div class="sub">Waiting for live 1-day record…</div>';return}
+  var sgn=p.netProfitUsd>=0?'+':'',col=p.netProfitUsd>0?'var(--up)':(p.netProfitUsd<0?'var(--dn)':'var(--tx)');
+  var html='<div class="sub" style="margin-bottom:6px">Date: <b>'+esc(p.dayKey)+'</b> (1-day live forward only · no old chart history)</div>'+
+    '<div class="calc-out" style="margin-top:0">'+
+      '<div class="cout"><span>Equity</span><b>$'+p.equity.toFixed(2)+'</b></div>'+
+      '<div class="cout"><span>Today Profit</span><b style="color:'+col+'">'+sgn+'$'+p.netProfitUsd.toFixed(2)+' ('+sgn+p.netProfitPct.toFixed(1)+'%)</b></div>'+
+      '<div class="cout"><span>Today Trades</span><b>'+p.tradesCount+(p.tradesCount?' ('+p.wins+'W/'+p.losses+'L)':'')+'</b></div>'+
+    '</div>';
+  if(p.openPosition){
+    var pos=p.openPosition;
+    var fs=pos.floatingPnlUsd>=0?'+':'',fc=pos.floatingPnlUsd>=0?'var(--up)':'var(--dn)';
+    html+='<div style="margin-top:8px;padding:7px 9px;border-radius:8px;background:var(--cyan-bg);border:1px solid var(--bd);display:flex;justify-content:space-between;font-size:12px">'+
+      '<span><b>LIVE '+esc(pos.side)+'</b> ('+pos.remainingLots.toFixed(2)+'L'+(pos.tp1Hit?' · TP1 locked':'')+')</span>'+
+      '<span style="color:'+fc+';font-weight:800">'+fs+'$'+pos.floatingPnlUsd.toFixed(2)+'</span></div>';
   }
-  // Live floating P&L on active open setup (if any)
-  var floating=0,openHtml='';
-  var act=analysis.activeSetup;
-  if(act&&analysis.price!==null){
-    var aSl=Math.max(0.5,act.slDistance||Math.abs(act.entry-act.stopLoss));
-    var aLots=Math.max(0.01,Math.floor(((bal*0.01)/(aSl*cs))*100)/100);
-    var diff=act.side==='BUY'?(analysis.price-act.entry):(act.entry-analysis.price);
-    var isTp1=act.outcome==='TP1';
-    var remLots=isTp1?aLots*0.5:aLots;
-    var lockedTp1=isTp1?(0.5*Math.abs(act.tp1-act.entry)*aLots*cs):0;
-    floating=Math.round((lockedTp1+diff*remLots*cs-aLots*spread*cs)*100)/100;
-    var fs=floating>=0?'+':'',fc=floating>=0?'var(--up)':'var(--dn)';
-    openHtml='<div style="margin-top:8px;padding:7px 9px;border-radius:8px;background:var(--cyan-bg);border:1px solid var(--bd);display:flex;justify-content:space-between;font-size:12px">'+
-      '<span><b>OPEN '+esc(act.side)+'</b> ('+aLots.toFixed(2)+'L'+(isTp1?' · TP1 locked':'')+')</span>'+
-      '<span style="color:'+fc+';font-weight:800">'+fs+'$'+floating.toFixed(2)+'</span></div>';
-  }
-  var equity=Math.round((bal+floating)*100)/100;
-  var net=Math.round((equity-startBal)*100)/100;
-  var pct=Math.round((net/startBal)*1000)/10;
-  var sgn=net>=0?'+':'',col=net>0?'var(--up)':(net<0?'var(--dn)':'var(--tx)');
-  var wr=(wins+losses)>0?Math.round((wins/(wins+losses))*100):0;
-  var html='<div class="calc-out" style="margin-top:0">'+
-    '<div class="cout"><span>Equity</span><b>$'+equity.toFixed(2)+'</b></div>'+
-    '<div class="cout"><span>Net Profit</span><b style="color:'+col+'">'+sgn+'$'+net.toFixed(2)+' ('+sgn+pct.toFixed(1)+'%)</b></div>'+
-    '<div class="cout"><span>Record</span><b>'+wins+'W / '+losses+'L'+((wins+losses)?' · '+wr+'%':'')+'</b></div>'+
-  '</div>'+openHtml;
-  if(closedLog.length){
-    html+='<div style="margin-top:8px;display:flex;flex-direction:column;gap:5px">'+closedLog.slice(0,3).map(function(tr){
-      var ts=tr.pnl>=0?'+':'',tc=tr.pnl>0?'var(--up)':'var(--dn)';
+  if(p.todayTrades&&p.todayTrades.length){
+    html+='<div style="margin-top:8px;display:flex;flex-direction:column;gap:5px">'+p.todayTrades.map(function(tr,idx){
+      var ts=tr.pnlUsd>=0?'+':'',tc=tr.pnlUsd>0?'var(--up)':'var(--dn)';
+      var t=new Date(tr.closedAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
       return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;border-radius:8px;background:var(--bg2);border:1px solid var(--bd);font-size:11.5px">'+
-        '<span><b>'+esc(tr.side)+'</b> '+esc(tr.label)+' · '+esc(tr.outcome)+'</span>'+
-        '<span style="font-weight:800;color:'+tc+'">'+ts+'$'+tr.pnl.toFixed(2)+' <span class="sub">($'+tr.bal.toFixed(2)+')</span></span></div>';
+        '<span>#'+(p.todayTrades.length-idx)+' <b>'+esc(tr.side)+'</b> '+esc(tr.label)+' · <b>'+esc(tr.status)+'</b> <span class="sub">'+t+'</span></span>'+
+        '<span style="font-weight:800;color:'+tc+'">'+ts+'$'+tr.pnlUsd.toFixed(2)+' <span class="sub">($'+tr.balanceAfter.toFixed(2)+')</span></span></div>';
     }).join('')+'</div>';
-  }else if(!openHtml){
-    html+='<div class="sub" style="margin-top:8px;text-align:center">Starts at $20.00 · compounds on every completed '+viewTf.toUpperCase()+' signal.</div>';
+  }else if(!p.openPosition){
+    html+='<div class="sub" style="margin-top:8px;text-align:center">0 trades recorded today. When a live signal fires &amp; hits TP or SL, it will record #1, #2… here.</div>';
   }
   box.innerHTML=html;
 }
+var rpb=$('resetPaperBtn');
+if(rpb)rpb.addEventListener('click',function(){
+  fetch('/api/structure-paper/reset',{method:'POST'}).then(function(r){return r.json()}).then(function(p){
+    if(p){structurePaper=p;renderPaper();showToast('Today $20 record reset')}
+  }).catch(function(){});
+});
 
 function renderLearning(){
   var box=$('learnBody'),badge=$('learnBadge');
@@ -844,6 +813,7 @@ function fetchAnalysis(resetSel){
       if(d.risk)riskCfg=d.risk;
       candles=d.candles||[];
       analysis=d.analysis||null;
+      if(d.structurePaper)structurePaper=d.structurePaper;
       $('livePill').className='pill ok';$('liveTxt').textContent='Live';
       var setup=getDisplayedSetup();
       if(setup&&!selectedSigId){$('cSl').value=setup.slDistance.toFixed(1);updateCalc()}
