@@ -45,6 +45,7 @@ export interface StructurePaperSnapshot {
   equity: number;
   netProfitUsd: number;
   netProfitPct: number;
+  todayPnlUsd: number;
   tradesCount: number;
   wins: number;
   losses: number;
@@ -94,6 +95,7 @@ export function createStructurePaperTracker(opts: {
   let dayKey = localDayKeyGmt7(nowFn());
   let startBalance = defaultStart;
   let balance = defaultStart;
+  let dayStartBalance = defaultStart;
   let wins = 0;
   let losses = 0;
   let startedAt = nowFn();
@@ -101,10 +103,11 @@ export function createStructurePaperTracker(opts: {
   let todayTrades: StructurePaperTrade[] = [];
   const seenIds = new Set<string>();
 
-  const resetForDay = (newBal: number, now: number): void => {
+  const fullReset = (newBal: number, now: number): void => {
     dayKey = localDayKeyGmt7(now);
     startBalance = r2(newBal);
     balance = r2(newBal);
+    dayStartBalance = r2(newBal);
     wins = 0;
     losses = 0;
     startedAt = now;
@@ -113,10 +116,18 @@ export function createStructurePaperTracker(opts: {
     seenIds.clear();
   };
 
+  /**
+   * On a new day (GMT+7): KEEP the real running balance & open position (never resets $20!),
+   * and ONLY clear the 1-day trade record list + daily win/loss counters.
+   */
   const ensureSameDay = (now: number): void => {
     const k = localDayKeyGmt7(now);
     if (k !== dayKey) {
-      resetForDay(defaultStart, now);
+      dayKey = k;
+      dayStartBalance = balance;
+      wins = 0;
+      losses = 0;
+      todayTrades = [];
     }
   };
 
@@ -126,6 +137,7 @@ export function createStructurePaperTracker(opts: {
     const equity = r2(balance + floatingPnlUsd);
     const netProfitUsd = r2(equity - startBalance);
     const netProfitPct = startBalance > 0 ? r2((netProfitUsd / startBalance) * 100) : 0;
+    const todayPnlUsd = r2(equity - dayStartBalance);
     const tradesCount = todayTrades.length;
     const winRatePct = tradesCount > 0 ? r2((wins / tradesCount) * 100) : 0;
     return {
@@ -136,6 +148,7 @@ export function createStructurePaperTracker(opts: {
       equity,
       netProfitUsd,
       netProfitPct,
+      todayPnlUsd,
       tradesCount,
       wins,
       losses,
@@ -268,7 +281,7 @@ export function createStructurePaperTracker(opts: {
     },
 
     reset(startBal?: number, now?: number): StructurePaperSnapshot {
-      resetForDay(startBal ?? defaultStart, now ?? nowFn());
+      fullReset(startBal ?? defaultStart, now ?? nowFn());
       return buildSnapshot(now ?? nowFn());
     },
   };

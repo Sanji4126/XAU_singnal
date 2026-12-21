@@ -52,20 +52,23 @@ describe('structurePaper (live forward-only 1-day $20 tracker)', () => {
     assert.ok(snap.balance > 20);
   });
 
-  it('auto-resets to $20.00 and 0 trades on a new day (1-day duration)', () => {
+  it('keeps running balance across days (never resets $20) while clearing only the 1-day trade record', () => {
     const day1 = Date.parse('2026-12-21T10:00:00Z'); // Dec 21 17:00 GMT+7
     const day2 = Date.parse('2026-12-21T17:05:00Z'); // Dec 22 00:05 GMT+7
     const tracker = createStructurePaperTracker({ startBalance: 20, risk: RISK, now: () => day1 });
 
     tracker.onLiveSetup(makeSetup({ id: 'd1-1', time: day1 }), day1);
     tracker.onTick(3646.0, day1 + 60_000); // SL
+    const endDay1Bal = tracker.snapshot(day1 + 60_000).balance;
+    assert.ok(endDay1Bal < 20);
     assert.equal(tracker.snapshot(day1 + 60_000).tradesCount, 1);
     assert.equal(tracker.snapshot(day1 + 60_000).losses, 1);
 
-    // Next day -> clean $20.00 reset!
+    // Next day -> balance CARRIES OVER (no reset!), ONLY the 1-day trade list resets to 0!
     const snap2 = tracker.snapshot(day2);
+    assert.equal(snap2.balance, endDay1Bal);
     assert.equal(snap2.tradesCount, 0);
-    assert.equal(snap2.balance, 20);
     assert.equal(snap2.losses, 0);
+    assert.equal(snap2.todayTrades.length, 0);
   });
 });
