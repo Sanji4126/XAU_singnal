@@ -51,6 +51,12 @@ function runSafely(name: string, fn: () => void | Promise<void>): void {
 
 async function main(): Promise<void> {
   setDefaultResultOrder('ipv4first');
+  process.on('unhandledRejection', (reason) => {
+    console.error('[unhandledRejection]', reason instanceof Error ? reason.message : String(reason));
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('[uncaughtException]', err?.message ?? String(err));
+  });
   ensureNodeProxyRelaunch(readEnvFile());
   const cfg = loadConfig();
   for (const w of cfg.warnings) {
