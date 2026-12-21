@@ -305,7 +305,7 @@ details.hist-wrap[open] summary{margin-bottom:12px}
             <span class="sub">Exness Cent</span>
           </div>
           <div class="calc-inputs">
-            <div class="cfield"><label for="cBal">Balance ($)</label><input id="cBal" type="number" step="1" min="1" value="10"></div>
+            <div class="cfield"><label for="cBal">Balance ($)</label><input id="cBal" type="number" step="1" min="1" value="20"></div>
             <div class="cfield"><label for="cRisk">Risk (%)</label><input id="cRisk" type="number" step="0.5" min="0.1" max="10" value="1"></div>
             <div class="cfield"><label for="cSl">SL Dist ($)</label><input id="cSl" type="number" step="0.5" min="0.5" value="4.5"></div>
           </div>
@@ -317,6 +317,14 @@ details.hist-wrap[open] summary{margin-bottom:12px}
             <div class="cout"><span>Max Loss</span><b style="color:var(--dn)" id="cLoss">-$0.09</b></div>
             <div class="cout"><span>TP2 Profit (1.8R)</span><b style="color:var(--up)" id="cProf">+$0.16</b></div>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="ctitle">
+            <h2>💰 $20 Paper Account (Structure)</h2>
+            <span class="sub" id="paperTfLbl">5M Sim</span>
+          </div>
+          <div id="paperBody"><div class="sub">Simulating $20.00 across structure signals…</div></div>
         </div>
 
         <div class="card">
@@ -529,6 +537,75 @@ function renderSignal(){
   box.innerHTML=html;
   var bl=$('backLiveSig');
   if(bl)bl.addEventListener('click',function(){selectedSigId=null;renderSignal();renderRecent();redraw()});
+}
+
+function renderPaper(){
+  var box=$('paperBody'),lbl=$('paperTfLbl');
+  if(!box||!analysis)return;
+  if(lbl)lbl.textContent=viewTf.toUpperCase()+' · 1% Risk';
+  var startBal=20,bal=startBal,cs=riskCfg.contractSize||1,spread=0.25;
+  var all=(analysis.recentSignals||[]).slice().reverse(); // oldest -> newest
+  var wins=0,losses=0,closedLog=[];
+  for(var i=0;i<all.length;i++){
+    var s=all[i];
+    if(s.outcome!=='TP2'&&s.outcome!=='BE'&&s.outcome!=='SL')continue;
+    var slDist=Math.max(0.5,s.slDistance||Math.abs(s.entry-s.stopLoss));
+    var targetRisk=bal*0.01;
+    var lots=Math.max(0.01,Math.floor((targetRisk/(slDist*cs))*100)/100);
+    var spreadUsd=lots*spread*cs;
+    var pnl=0;
+    if(s.outcome==='TP2'){
+      // 50% closed at TP1 (1.0R), 50% at TP2 (1.8R) -> 1.4R avg minus spread
+      pnl=(0.5*Math.abs(s.tp1-s.entry)+0.5*Math.abs(s.tp2-s.entry))*lots*cs-spreadUsd;
+      wins++;
+    }else if(s.outcome==='BE'){
+      // 50% closed at TP1 (1.0R), 50% at Entry (0R) -> 0.5R minus spread
+      pnl=(0.5*Math.abs(s.tp1-s.entry))*lots*cs-spreadUsd;
+      wins++;
+    }else{
+      pnl=-(slDist*lots*cs)-spreadUsd;
+      losses++;
+    }
+    bal=Math.round((bal+pnl)*100)/100;
+    closedLog.unshift({side:s.side,label:s.label,outcome:s.outcome,pnl:pnl,bal:bal,lots:lots});
+  }
+  // Live floating P&L on active open setup (if any)
+  var floating=0,openHtml='';
+  var act=analysis.activeSetup;
+  if(act&&analysis.price!==null){
+    var aSl=Math.max(0.5,act.slDistance||Math.abs(act.entry-act.stopLoss));
+    var aLots=Math.max(0.01,Math.floor(((bal*0.01)/(aSl*cs))*100)/100);
+    var diff=act.side==='BUY'?(analysis.price-act.entry):(act.entry-analysis.price);
+    var isTp1=act.outcome==='TP1';
+    var remLots=isTp1?aLots*0.5:aLots;
+    var lockedTp1=isTp1?(0.5*Math.abs(act.tp1-act.entry)*aLots*cs):0;
+    floating=Math.round((lockedTp1+diff*remLots*cs-aLots*spread*cs)*100)/100;
+    var fs=floating>=0?'+':'',fc=floating>=0?'var(--up)':'var(--dn)';
+    openHtml='<div style="margin-top:8px;padding:7px 9px;border-radius:8px;background:var(--cyan-bg);border:1px solid var(--bd);display:flex;justify-content:space-between;font-size:12px">'+
+      '<span><b>OPEN '+esc(act.side)+'</b> ('+aLots.toFixed(2)+'L'+(isTp1?' · TP1 locked':'')+')</span>'+
+      '<span style="color:'+fc+';font-weight:800">'+fs+'$'+floating.toFixed(2)+'</span></div>';
+  }
+  var equity=Math.round((bal+floating)*100)/100;
+  var net=Math.round((equity-startBal)*100)/100;
+  var pct=Math.round((net/startBal)*1000)/10;
+  var sgn=net>=0?'+':'',col=net>0?'var(--up)':(net<0?'var(--dn)':'var(--tx)');
+  var wr=(wins+losses)>0?Math.round((wins/(wins+losses))*100):0;
+  var html='<div class="calc-out" style="margin-top:0">'+
+    '<div class="cout"><span>Equity</span><b>$'+equity.toFixed(2)+'</b></div>'+
+    '<div class="cout"><span>Net Profit</span><b style="color:'+col+'">'+sgn+'$'+net.toFixed(2)+' ('+sgn+pct.toFixed(1)+'%)</b></div>'+
+    '<div class="cout"><span>Record</span><b>'+wins+'W / '+losses+'L'+((wins+losses)?' · '+wr+'%':'')+'</b></div>'+
+  '</div>'+openHtml;
+  if(closedLog.length){
+    html+='<div style="margin-top:8px;display:flex;flex-direction:column;gap:5px">'+closedLog.slice(0,3).map(function(tr){
+      var ts=tr.pnl>=0?'+':'',tc=tr.pnl>0?'var(--up)':'var(--dn)';
+      return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;border-radius:8px;background:var(--bg2);border:1px solid var(--bd);font-size:11.5px">'+
+        '<span><b>'+esc(tr.side)+'</b> '+esc(tr.label)+' · '+esc(tr.outcome)+'</span>'+
+        '<span style="font-weight:800;color:'+tc+'">'+ts+'$'+tr.pnl.toFixed(2)+' <span class="sub">($'+tr.bal.toFixed(2)+')</span></span></div>';
+    }).join('')+'</div>';
+  }else if(!openHtml){
+    html+='<div class="sub" style="margin-top:8px;text-align:center">Starts at $20.00 · compounds on every completed '+viewTf.toUpperCase()+' signal.</div>';
+  }
+  box.innerHTML=html;
 }
 
 function renderLearning(){
@@ -770,7 +847,7 @@ function fetchAnalysis(resetSel){
       $('livePill').className='pill ok';$('liveTxt').textContent='Live';
       var setup=getDisplayedSetup();
       if(setup&&!selectedSigId){$('cSl').value=setup.slDistance.toFixed(1);updateCalc()}
-      renderTop();renderSignal();renderLearning();renderRecent();redraw();
+      renderTop();renderSignal();renderPaper();renderLearning();renderRecent();redraw();
     })
     .catch(function(){$('livePill').className='pill bad';$('liveTxt').textContent='Offline'});
 }
