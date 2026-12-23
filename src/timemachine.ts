@@ -50,11 +50,12 @@ export function runTimeMachine(
   if (!(slDist > 0)) return null;
   if (!((plan.tp1 - plan.entry) * dir > 0) || !((plan.tp2 - plan.entry) * dir > 0)) return null;
 
-  // Build clean relative bar ratios (skip overnight/weekend gaps > 1.5%)
+  // Build clean relative bar ratios from recent ~24h (up to 288 M5 bars; skip overnight/weekend gaps > 1.5%)
+  const recent = m5.length > 288 ? m5.slice(-288) : m5;
   const pool: BarRatio[] = [];
-  for (let i = 1; i < m5.length; i++) {
-    const prev = m5[i - 1];
-    const cur = m5[i];
+  for (let i = 1; i < recent.length; i++) {
+    const prev = recent[i - 1]!;
+    const cur = recent[i]!;
     if (!(prev.close > 0) || !(cur.close > 0)) continue;
     const o = cur.open / prev.close;
     const h = cur.high / prev.close;
@@ -160,7 +161,7 @@ export function runTimeMachine(
 
   let verdict: 'FAVORABLE' | 'COIN_FLIP' | 'UNFAVORABLE' = 'COIN_FLIP';
   if (avgR >= 0.15 && tp1Pct >= 45) verdict = 'FAVORABLE';
-  else if (avgR < 0 || slPct >= 60) verdict = 'UNFAVORABLE';
+  else if (avgR <= -0.15 || slPct >= 60) verdict = 'UNFAVORABLE';
 
   return {
     replays,

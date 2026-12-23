@@ -108,11 +108,35 @@ describe('strategy & setups', () => {
       false,
     );
 
-    // Rejected when OR box is news-stretched (> $16)
+    // Rejected when OR box is news-stretched (> $15) or micro-narrow (< $3)
     const wideLevels = { ...levels, orHigh: 3720, orLow: 3697 }; // $23 width
     const wideM5 = [...m5.slice(0, -1), { time: tBreak, open: 3718, high: 3724, low: 3717, close: 3723, volume: 30 }];
     assert.equal(
       evaluateSetups({ ...ctx, m5: wideM5, levels: wideLevels }).some((c) => c.setup === 'NY_ORB'),
+      false,
+    );
+    const tinyLevels = { ...levels, orHigh: 3702, orLow: 3700.2 }; // $1.80 micro width
+    const tinyM5 = [...m5.slice(0, -1), { time: tBreak, open: 3701.8, high: 3703.2, low: 3701.5, close: 3703.0, volume: 60 }];
+    assert.equal(
+      evaluateSetups({ ...ctx, m5: tinyM5, levels: tinyLevels }).some((c) => c.setup === 'NY_ORB'),
+      false,
+    );
+
+    // Blocked when M15 directional movement (+DI/-DI) opposes the breakout
+    assert.equal(
+      evaluateSetups({
+        ...ctx,
+        indicators: { ...makeInd(tBreak, 3711, 'UP', 2), plusDi: 14, minusDi: 28 },
+      }).some((c) => c.setup === 'NY_ORB'),
+      false,
+    );
+
+    // Blocked when Yesterday's High (PDH) sits directly in front of TP1
+    assert.equal(
+      evaluateSetups({
+        ...ctx,
+        levels: { ...levels, pdh: 3715 }, // only $4 above entry 3711 on a $10 OR box
+      }).some((c) => c.setup === 'NY_ORB'),
       false,
     );
   });
@@ -343,5 +367,18 @@ describe('strategy & setups', () => {
       { time: lastTime, open: prevClose - 1.0, high: prevClose + 1.0, low: prevClose - 8.5, close: prevClose + 0.8, volume: 80 },
     ];
     assert.equal(evaluateSetups({ ...ctx, m5: wideM5 }).some((c) => c.setup === 'EMA_SCALP'), false);
+
+    // Winter 07:30 UTC pre-London dead hour (session === 'OFF') -> blocked by DST-safe liquidity gate
+    const winterPreLondon = Date.parse('2026-12-16T07:30:00Z');
+    assert.equal(evaluateSetups({ ...ctx, now: winterPreLondon }).some((c) => c.setup === 'EMA_SCALP'), false);
+
+    // Opposing M15 directional movement (+DI < -DI on BUY) -> blocked
+    assert.equal(
+      evaluateSetups({
+        ...ctx,
+        indicators: { ...ctx.indicators!, plusDi: 12, minusDi: 29 },
+      }).some((c) => c.setup === 'EMA_SCALP'),
+      false,
+    );
   });
 });

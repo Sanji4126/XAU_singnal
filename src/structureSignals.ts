@@ -1,5 +1,7 @@
 import type { Candle, MarketStructure, Side } from './types.ts';
+import { timeframeMs } from './candles.ts';
 import { atr, ema, rsi } from './indicators.ts';
+import { isRollover, isWeekendClosed } from './time.ts';
 import { analyzeStructure } from './structure.ts';
 import { buildLearningProfile } from './learner.ts';
 import type { LearningProfile } from './learner.ts';
@@ -15,7 +17,7 @@ export interface StructureSignalItem {
   id: string;
   time: number;
   side: Side;
-  trigger: StructureTrigger;
+  trigger?: StructureTrigger;
   label: string;
   entry: number;
   stopLoss: number;
@@ -28,6 +30,8 @@ export interface StructureSignalItem {
   outcome?: 'OPEN' | 'TP1' | 'TP2' | 'BE' | 'SL';
   closedAtIndex?: number | null;
 }
+
+export type CandleSignalItem = StructureSignalItem;
 
 export interface StructureAnalysis {
   timeframe: '5m' | '15m' | '1h';
@@ -52,6 +56,17 @@ export interface StructureAnalysis {
   };
 }
 
+interface CausalZone {
+  side: 'BULLISH' | 'BEARISH';
+  low: number;
+  high: number;
+  startIdx: number;
+  startTime: number;
+  createdAt: number;
+  mitigatedAt: number;
+  strength: number;
+}
+
 const r2 = (x: number): number => Math.round(x * 100) / 100;
 
 function makePlan(
@@ -65,8 +80,8 @@ function makePlan(
   confidence: number,
   reasons: string[],
 ): StructureSignalItem {
-  const minSl = Math.max(2.0, refAtr * 0.75);
-  const maxSl = Math.max(8.0, refAtr * 2.4);
+  const minSl = Math.max(2.2, refAtr * 0.8);
+  const maxSl = Math.max(8.5, refAtr * 2.35);
   const rawDist = side === 'BUY' ? entry - rawSl : rawSl - entry;
   const slDist = r2(Math.max(minSl, Math.min(maxSl, rawDist > 0 ? rawDist : refAtr * 1.15)));
   const stopLoss = r2(side === 'BUY' ? entry - slDist : entry + slDist);
@@ -87,6 +102,137 @@ function makePlan(
     confidence: Math.max(40, Math.min(96, Math.round(confidence))),
     reasons,
   };
+}
+
+/**
+ * Precomputes causal Order Blocks and Fair Value Gaps with exact `createdAt` and `mitigatedAt`
+ * bar indices so historical evaluation at bar `i` ONLY sees zones that existed and were still
+ * unmitigated at bar `i - 1` (zero look-ahead, zero retroactive erasure of losing OB/FVG trades).
+ */
+function buildCausalZones(
+  candles: Candle[],
+  atrArr: number[],
+  fallbackAtr: number,
+  closedEnd: number,
+): { obs: CausalZone[]; fvgs: CausalZone[] } {
+  const obs: CausalZone[] = [];
+  const fvgs: CausalZone[] = [];
+  const start = Math.max(2, closedEnd - 240);
+
+  for (let i = start; i < closedEnd - 2; i++) {
+    const ob = candles[i]!;
+    const n1 = candles[i + 1]!;
+    const n2 = candles[i + 2]!;
+    const locAtr = Number.isFinite(atrArr[i]) && atrArr[i]! > 0 ? atrArr[i]! : fallbackAtr;
+
+    if (ob.close < ob.open && n1.close > ob.high) {
+      for (const off of [1, 2] as const) {
+        const endBar = off === 1 ? n1 : n2;
+        const disp = endBar.close - ob.high;
+        if (disp >= 1.25 * locAtr) {
+          const low = r2(ob.low);
+          const high = r2(Math.max(ob.open, ob.high));
+          if (high > low) {
+            let mit = Infinity;
+            for (let j = i + off + 1; j < closedEnd; j++) {
+              if (candles[j]!.close < low) {
+                mit = j;
+                break;
+              }
+            }
+            obs.push({
+              side: 'BULLISH',
+              low,
+              high,
+              startIdx: i,
+              startTime: ob.time,
+              createdAt: i + off,
+              mitigatedAt: mit,
+              strength: disp / locAtr,
+            });
+          }
+          break;
+        }
+      }
+    }
+
+    if (ob.close > ob.open && n1.close < ob.low) {
+      for (const off of [1, 2] as const) {
+        const endBar = off === 1 ? n1 : n2;
+        const disp = ob.low - endBar.close;
+        if (disp >= 1.25 * locAtr) {
+          const low = r2(Math.min(ob.open, ob.low));
+          const high = r2(ob.high);
+          if (high > low) {
+            let mit = Infinity;
+            for (let j = i + off + 1; j < closedEnd; j++) {
+              if (candles[j]!.close > high) {
+                mit = j;
+                break;
+              }
+            }
+            obs.push({
+              side: 'BEARISH',
+              low,
+              high,
+              startIdx: i,
+              startTime: ob.time,
+              createdAt: i + off,
+              mitigatedAt: mit,
+              strength: disp / locAtr,
+            });
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  for (let i = start; i < closedEnd; i++) {
+    const c0 = candles[i - 2]!;
+    const c2 = candles[i]!;
+    const locAtr = Number.isFinite(atrArr[i]) && atrArr[i]! > 0 ? atrArr[i]! : fallbackAtr;
+    if (c2.low > c0.high && c2.low - c0.high >= 0.28 * locAtr) {
+      let mit = Infinity;
+      for (let j = i + 1; j < closedEnd; j++) {
+        if (candles[j]!.low <= c0.high) {
+          mit = j;
+          break;
+        }
+      }
+      fvgs.push({
+        side: 'BULLISH',
+        low: r2(c0.high),
+        high: r2(c2.low),
+        startIdx: i - 1,
+        startTime: candles[i - 1]!.time,
+        createdAt: i,
+        mitigatedAt: mit,
+        strength: (c2.low - c0.high) / locAtr,
+      });
+    }
+    if (c2.high < c0.low && c0.low - c2.high >= 0.28 * locAtr) {
+      let mit = Infinity;
+      for (let j = i + 1; j < closedEnd; j++) {
+        if (candles[j]!.high >= c0.low) {
+          mit = j;
+          break;
+        }
+      }
+      fvgs.push({
+        side: 'BEARISH',
+        low: r2(c2.high),
+        high: r2(c0.low),
+        startIdx: i - 1,
+        startTime: candles[i - 1]!.time,
+        createdAt: i,
+        mitigatedAt: mit,
+        strength: (c0.low - c2.high) / locAtr,
+      });
+    }
+  }
+
+  return { obs, fvgs };
 }
 
 function evaluateOutcome(
@@ -121,10 +267,9 @@ function evaluateOutcome(
 }
 
 /**
- * Live Candle-Structure Signal Analyzer.
- * Reads Order Blocks, Liquidity Sweeps, FVGs, Engulfing structure shifts, and EMA/RSI
- * directly from the chart candles to provide more frequent, explainable BUY/SELL setups
- * completely separate from the main Proven-Edge Day Trader engine.
+ * Live Candle-Structure Signal Analyzer (Zero Look-Ahead).
+ * Evaluates causal Order Blocks, 8-bar Swing Liquidity Sweeps, Trend-Aligned FVGs,
+ * and Pullback Engulfing Break-of-Structure shifts with rollover/exhaustion/opposing-OB guards.
  */
 export function analyzeCandleSignals(
   candles: Candle[],
@@ -136,6 +281,7 @@ export function analyzeCandleSignals(
   } = {},
 ): StructureAnalysis {
   const tf = opts.timeframe ?? '5m';
+  const tfMs = timeframeMs(tf);
   const structure = analyzeStructure(candles, opts.spotPrice ?? null);
   const h1Trend = opts.h1Trend ?? null;
   const m15Trend = opts.m15Trend ?? null;
@@ -160,12 +306,13 @@ export function analyzeCandleSignals(
   const closes = candles.map((c) => c.close);
   const ema9Arr = ema(closes, 9);
   const ema21Arr = ema(closes, 21);
+  const ema50Arr = ema(closes, 50);
   const rsiArr = rsi(closes, 14);
   const atrArr = atr(candles, 14);
 
-  const lastIdx = Math.max(0, candles.length - 2); // last closed candle (stable, zero mid-candle repainting)
-  const last = candles[lastIdx]!;
-  const liveClose = candles[candles.length - 1]!.close;
+  const closedEnd = candles.length - 1;
+  const lastIdx = Math.max(0, closedEnd - 1); // last closed candle (stable, zero mid-candle repainting)
+  const liveClose = candles[closedEnd]!.close;
   const price = typeof opts.spotPrice === 'number' && Number.isFinite(opts.spotPrice) ? opts.spotPrice : liveClose;
   const lastAtr = Number.isFinite(atrArr[lastIdx]) && atrArr[lastIdx]! > 0 ? atrArr[lastIdx]! : 3.5;
   const lastRsi = Number.isFinite(rsiArr[lastIdx]) ? r2(rsiArr[lastIdx]!) : null;
@@ -180,9 +327,8 @@ export function analyzeCandleSignals(
           : 'FLAT'
       : 'FLAT';
 
-  // Scan CLOSED candles chronologically in STRICT ONE-BY-ONE MODE with LIVE SELF-LEARNING:
-  // Every completed SL immediately updates the adaptive learner for all subsequent trades (zero look-ahead).
-  const closedEnd = candles.length - 1;
+  const { obs: causalObs, fvgs: causalFvgs } = buildCausalZones(candles, atrArr, lastAtr, closedEnd);
+
   const recentSignals: StructureSignalItem[] = [];
   const completedLog: Array<{
     sig: StructureSignalItem;
@@ -191,186 +337,362 @@ export function analyzeCandleSignals(
     h1TrendAtEntry: 'UP' | 'DOWN' | 'FLAT' | null;
   }> = [];
   let blockedByLearning = 0;
-  const scanStart = Math.max(6, closedEnd - 180);
+  const scanStart = Math.max(8, closedEnd - 180);
   let lockedUntilIdx = -1;
 
   for (let i = scanStart; i < closedEnd; i++) {
     if (i <= lockedUntilIdx) continue; // strict one-by-one lock: wait until previous trade finishes!
     const c = candles[i]!;
     const prev = candles[i - 1]!;
+    const barCloseTime = c.time + tfMs;
+    if (isWeekendClosed(barCloseTime) || isRollover(barCloseTime)) continue;
+
     const rng = c.high - c.low;
-    if (rng <= 0) continue;
-    const body = Math.abs(c.close - c.open);
     const locAtr = Number.isFinite(atrArr[i]) && atrArr[i]! > 0 ? atrArr[i]! : lastAtr;
+    if (rng <= 0 || rng < 0.3 * locAtr || rng > 2.6 * locAtr) continue;
+
+    const body = Math.abs(c.close - c.open);
     const locE9 = ema9Arr[i];
     const locE21 = ema21Arr[i];
+    const locE9Prev = ema9Arr[i - 1];
+    const locE21Prev = ema21Arr[i - 1];
+    const locE50 = ema50Arr[i];
+    const locE50Prev = i >= 6 ? ema50Arr[i - 6] : undefined;
     const locRsi = rsiArr[i];
-    const prev5 = candles.slice(i - 5, i);
-    const prev5High = Math.max(...prev5.map((b) => b.high));
-    const prev5Low = Math.min(...prev5.map((b) => b.low));
+
+    // Causal trend at bar i: use point-in-time EMA50 slope across historical bars so past trades never repaint;
+    // on the live tail (last 3 closed bars), incorporate live h1Trend when provided.
+    let barHtfTrend: 'UP' | 'DOWN' | 'FLAT' | null = null;
+    if (i >= closedEnd - 3 && h1Trend !== null) {
+      barHtfTrend = h1Trend;
+    } else if (Number.isFinite(locE50) && Number.isFinite(locE50Prev)) {
+      if (c.close > locE50! && locE50! > locE50Prev!) barHtfTrend = 'UP';
+      else if (c.close < locE50! && locE50! < locE50Prev!) barHtfTrend = 'DOWN';
+      else barHtfTrend = 'FLAT';
+    } else {
+      barHtfTrend = h1Trend;
+    }
+    const barM15Trend = i >= closedEnd - 3 ? m15Trend : barHtfTrend;
+
     const upperWick = c.high - Math.max(c.open, c.close);
     const lowerWick = Math.min(c.open, c.close) - c.low;
+    const closePosBuy = (c.close - c.low) / rng;
+    const closePosSell = (c.high - c.close) / rng;
+
+    // Active causal zones strictly known & unmitigated BEFORE bar i
+    const activeObs = causalObs.filter((z) => z.createdAt < i && z.mitigatedAt >= i && i - z.startIdx <= 140);
+    const activeFvgs = causalFvgs.filter((z) => z.createdAt < i && z.mitigatedAt >= i && i - z.startIdx <= 45);
 
     let found: StructureSignalItem | null = null;
+    let foundTrigger: StructureTrigger = 'OB_REJECTION';
 
-    // 1. Order Block Touch & Rejection
-    for (const ob of structure.orderBlocks) {
-      if (ob.startTime >= c.time) continue;
-      if (ob.side === 'BULLISH' && c.low <= ob.high && c.low >= ob.low - 0.5 * locAtr && c.close > c.open && c.close >= ob.low) {
-        let conf = 74;
+    // 1. Order Block Touch & Rejection (trend-aligned or neutral — never catch a falling knife into opposing trend)
+    const ema50Up = Number.isFinite(locE50) && Number.isFinite(locE50Prev) && c.close >= locE50! && locE50! >= locE50Prev!;
+    const ema50Down = Number.isFinite(locE50) && Number.isFinite(locE50Prev) && c.close <= locE50! && locE50! <= locE50Prev!;
+    for (const ob of activeObs.slice(-6).reverse()) {
+      if (
+        ob.side === 'BULLISH' &&
+        barHtfTrend !== 'DOWN' &&
+        barM15Trend !== 'DOWN' &&
+        !ema50Down &&
+        c.low <= ob.high &&
+        c.low >= ob.low - 0.35 * locAtr &&
+        c.close > c.open &&
+        c.close > ob.low &&
+        closePosBuy >= 0.6 &&
+        (lowerWick >= 0.3 * rng || body >= 0.48 * rng) &&
+        (!Number.isFinite(locRsi) || locRsi! < 66)
+      ) {
+        let conf = 76;
         const reasons = [
           `Price tapped Bullish Order Block (${ob.low.toFixed(2)}–${ob.high.toFixed(2)}) and rejected upward`,
         ];
-        if (lowerWick >= 0.3 * rng) {
-          conf += 6;
+        if (lowerWick >= 0.32 * rng) {
+          conf += 5;
           reasons.push('Clear lower rejection wick shows buyers defending the block');
         }
-        if (h1Trend === 'UP') {
+        if (barHtfTrend === 'UP' || ema50Up) {
           conf += 6;
-          reasons.push('Aligned with 1H UP trend');
+          reasons.push('Aligned with higher-timeframe UP trend');
         }
-        if (Number.isFinite(locRsi) && locRsi! < 68) {
-          conf += 4;
+        if (Number.isFinite(locRsi) && locRsi! < 64) {
+          conf += 3;
           reasons.push(`Healthy RSI (${locRsi!.toFixed(1)}) with room to rise`);
         }
-        found = makePlan(c.time, 'BUY', 'OB_REJECTION', 'Bullish OB Bounce', c.close, ob.low - 0.3 * locAtr, locAtr, conf, reasons);
+        foundTrigger = 'OB_REJECTION';
+        found = makePlan(
+          c.time,
+          'BUY',
+          'OB_REJECTION',
+          'Bullish OB Bounce',
+          c.close,
+          Math.min(c.low, ob.low) - 0.3 * locAtr,
+          locAtr,
+          conf,
+          reasons,
+        );
         break;
       }
-      if (ob.side === 'BEARISH' && c.high >= ob.low && c.high <= ob.high + 0.5 * locAtr && c.close < c.open && c.close <= ob.high) {
-        let conf = 74;
+      if (
+        ob.side === 'BEARISH' &&
+        barHtfTrend !== 'UP' &&
+        barM15Trend !== 'UP' &&
+        !ema50Up &&
+        c.high >= ob.low &&
+        c.high <= ob.high + 0.35 * locAtr &&
+        c.close < c.open &&
+        c.close < ob.high &&
+        closePosSell >= 0.6 &&
+        (upperWick >= 0.3 * rng || body >= 0.48 * rng) &&
+        (!Number.isFinite(locRsi) || locRsi! > 34)
+      ) {
+        let conf = 76;
         const reasons = [
           `Price rallied into Bearish Order Block (${ob.low.toFixed(2)}–${ob.high.toFixed(2)}) and rejected downward`,
         ];
-        if (upperWick >= 0.3 * rng) {
-          conf += 6;
+        if (upperWick >= 0.32 * rng) {
+          conf += 5;
           reasons.push('Clear upper rejection wick shows sellers defending the block');
         }
-        if (h1Trend === 'DOWN') {
+        if (barHtfTrend === 'DOWN' || ema50Down) {
           conf += 6;
-          reasons.push('Aligned with 1H DOWN trend');
+          reasons.push('Aligned with higher-timeframe DOWN trend');
         }
-        if (Number.isFinite(locRsi) && locRsi! > 32) {
-          conf += 4;
+        if (Number.isFinite(locRsi) && locRsi! > 36) {
+          conf += 3;
           reasons.push(`Healthy RSI (${locRsi!.toFixed(1)}) with room to drop`);
         }
-        found = makePlan(c.time, 'SELL', 'OB_REJECTION', 'Bearish OB Rejection', c.close, ob.high + 0.3 * locAtr, locAtr, conf, reasons);
+        foundTrigger = 'OB_REJECTION';
+        found = makePlan(
+          c.time,
+          'SELL',
+          'OB_REJECTION',
+          'Bearish OB Rejection',
+          c.close,
+          Math.max(c.high, ob.high) + 0.3 * locAtr,
+          locAtr,
+          conf,
+          reasons,
+        );
         break;
       }
     }
 
-    // 2. Liquidity Sweep Reversal (wicked past 5-bar high/low and snapped back)
-    if (!found && c.low < prev5Low && c.close > prev5Low && lowerWick >= 0.45 * rng) {
-      let conf = 72;
-      const reasons = [`Swept liquidity below 5-bar low (${prev5Low.toFixed(2)}) and snapped back up`];
-      if (h1Trend === 'UP') {
-        conf += 8;
-        reasons.push('With 1H UP trend');
-      }
-      if (Number.isFinite(locRsi) && locRsi! <= 45) {
-        conf += 5;
-        reasons.push(`Oversold bounce (RSI ${locRsi!.toFixed(1)})`);
-      }
-      found = makePlan(c.time, 'BUY', 'LIQUIDITY_SWEEP', 'Sweep ↑ Reversal', c.close, c.low - 0.25 * locAtr, locAtr, conf, reasons);
-    } else if (!found && c.high > prev5High && c.close < prev5High && upperWick >= 0.45 * rng) {
-      let conf = 72;
-      const reasons = [`Swept liquidity above 5-bar high (${prev5High.toFixed(2)}) and snapped back down`];
-      if (h1Trend === 'DOWN') {
-        conf += 8;
-        reasons.push('With 1H DOWN trend');
-      }
-      if (Number.isFinite(locRsi) && locRsi! >= 55) {
-        conf += 5;
-        reasons.push(`Extended high rejection (RSI ${locRsi!.toFixed(1)})`);
-      }
-      found = makePlan(c.time, 'SELL', 'LIQUIDITY_SWEEP', 'Sweep ↓ Reversal', c.close, c.high + 0.25 * locAtr, locAtr, conf, reasons);
-    }
-
-    // 3. Fair Value Gap (FVG) Retest Bounce
+    // 2. 8-Bar Swing Liquidity Sweep (stop-hunt & strong wick snap-back, aligned with HTF or deep oversold/overbought spring)
     if (!found) {
-      for (const fvg of structure.fvgs) {
-        if (fvg.startTime >= c.time) continue;
-        if (fvg.side === 'BULLISH' && c.low <= fvg.high && c.close > fvg.low && c.close > c.open) {
-          const conf = 70 + (h1Trend === 'UP' ? 8 : 0);
-          found = makePlan(c.time, 'BUY', 'FVG_RETEST', 'Bullish FVG Bounce', c.close, fvg.low - 0.3 * locAtr, locAtr, conf, [
-            `Price retraced into Bullish FVG (${fvg.low.toFixed(2)}–${fvg.high.toFixed(2)}) and closed green`,
-            `EMA structure ${Number.isFinite(locE9) && Number.isFinite(locE21) && locE9! > locE21! ? 'bullish' : 'turning'}`,
-          ]);
+      const prev8 = candles.slice(i - 8, i);
+      const prev8High = Math.max(...prev8.map((b) => b.high));
+      const prev8Low = Math.min(...prev8.map((b) => b.low));
+      const lowSweep = prev8Low - c.low;
+      const highSweep = c.high - prev8High;
+      const oversoldSpring = Number.isFinite(locRsi) && locRsi! <= 36;
+      const overboughtSpring = Number.isFinite(locRsi) && locRsi! >= 64;
+
+      if (
+        lowSweep >= 0.12 * locAtr &&
+        lowSweep <= 1.5 * locAtr &&
+        c.close > prev8Low &&
+        lowerWick >= 0.5 * rng &&
+        closePosBuy >= 0.58 &&
+        (barHtfTrend === 'UP' || (barHtfTrend !== 'DOWN' && oversoldSpring)) &&
+        (!Number.isFinite(locRsi) || locRsi! < 62)
+      ) {
+        let conf = 75;
+        const reasons = [`Swept liquidity below 8-bar swing low (${prev8Low.toFixed(2)}) and snapped back above`];
+        if (barHtfTrend === 'UP') {
+          conf += 7;
+          reasons.push('Aligned with higher-timeframe UP trend');
+        }
+        if (Number.isFinite(locRsi) && locRsi! <= 44) {
+          conf += 4;
+          reasons.push(`Oversold liquidity spring (RSI ${locRsi!.toFixed(1)})`);
+        }
+        foundTrigger = 'LIQUIDITY_SWEEP';
+        found = makePlan(c.time, 'BUY', 'LIQUIDITY_SWEEP', 'Sweep ↑ Reversal', c.close, c.low - 0.3 * locAtr, locAtr, conf, reasons);
+      } else if (
+        highSweep >= 0.12 * locAtr &&
+        highSweep <= 1.5 * locAtr &&
+        c.close < prev8High &&
+        upperWick >= 0.5 * rng &&
+        closePosSell >= 0.58 &&
+        (barHtfTrend === 'DOWN' || (barHtfTrend !== 'UP' && overboughtSpring)) &&
+        (!Number.isFinite(locRsi) || locRsi! > 38)
+      ) {
+        let conf = 75;
+        const reasons = [`Swept liquidity above 8-bar swing high (${prev8High.toFixed(2)}) and snapped back below`];
+        if (barHtfTrend === 'DOWN') {
+          conf += 7;
+          reasons.push('Aligned with higher-timeframe DOWN trend');
+        }
+        if (Number.isFinite(locRsi) && locRsi! >= 56) {
+          conf += 4;
+          reasons.push(`Extended high rejection (RSI ${locRsi!.toFixed(1)})`);
+        }
+        foundTrigger = 'LIQUIDITY_SWEEP';
+        found = makePlan(c.time, 'SELL', 'LIQUIDITY_SWEEP', 'Sweep ↓ Reversal', c.close, c.high + 0.3 * locAtr, locAtr, conf, reasons);
+      }
+    }
+
+    // 3. Trend-Aligned Fair Value Gap (FVG) Retest Continuation
+    if (!found && Number.isFinite(locE9) && Number.isFinite(locE21)) {
+      for (const fvg of activeFvgs.slice(-4).reverse()) {
+        if (
+          fvg.side === 'BULLISH' &&
+          barHtfTrend !== 'DOWN' &&
+          locE9! > locE21! &&
+          c.low <= fvg.high &&
+          c.low >= fvg.low - 0.2 * locAtr &&
+          c.close > fvg.low &&
+          c.close > c.open &&
+          closePosBuy >= 0.6 &&
+          (!Number.isFinite(locRsi) || (locRsi! >= 42 && locRsi! <= 67))
+        ) {
+          const conf = 74 + (barHtfTrend === 'UP' ? 6 : 0);
+          foundTrigger = 'FVG_RETEST';
+          found = makePlan(
+            c.time,
+            'BUY',
+            'FVG_RETEST',
+            'Bullish FVG Bounce',
+            c.close,
+            Math.min(c.low, fvg.low) - 0.3 * locAtr,
+            locAtr,
+            conf,
+            [
+              `Price retraced into Bullish FVG (${fvg.low.toFixed(2)}–${fvg.high.toFixed(2)}) and rejected upward`,
+              `Trend-aligned EMA9 (${locE9!.toFixed(2)}) > EMA21 (${locE21!.toFixed(2)})`,
+            ],
+          );
           break;
         }
-        if (fvg.side === 'BEARISH' && c.high >= fvg.low && c.close < fvg.high && c.close < c.open) {
-          const conf = 70 + (h1Trend === 'DOWN' ? 8 : 0);
-          found = makePlan(c.time, 'SELL', 'FVG_RETEST', 'Bearish FVG Reject', c.close, fvg.high + 0.3 * locAtr, locAtr, conf, [
-            `Price retraced into Bearish FVG (${fvg.low.toFixed(2)}–${fvg.high.toFixed(2)}) and closed red`,
-            `EMA structure ${Number.isFinite(locE9) && Number.isFinite(locE21) && locE9! < locE21! ? 'bearish' : 'turning'}`,
-          ]);
+        if (
+          fvg.side === 'BEARISH' &&
+          barHtfTrend !== 'UP' &&
+          locE9! < locE21! &&
+          c.high >= fvg.low &&
+          c.high <= fvg.high + 0.2 * locAtr &&
+          c.close < fvg.high &&
+          c.close < c.open &&
+          closePosSell >= 0.6 &&
+          (!Number.isFinite(locRsi) || (locRsi! >= 33 && locRsi! <= 58))
+        ) {
+          const conf = 74 + (barHtfTrend === 'DOWN' ? 6 : 0);
+          foundTrigger = 'FVG_RETEST';
+          found = makePlan(
+            c.time,
+            'SELL',
+            'FVG_RETEST',
+            'Bearish FVG Reject',
+            c.close,
+            Math.max(c.high, fvg.high) + 0.3 * locAtr,
+            locAtr,
+            conf,
+            [
+              `Price retraced into Bearish FVG (${fvg.low.toFixed(2)}–${fvg.high.toFixed(2)}) and rejected downward`,
+              `Trend-aligned EMA9 (${locE9!.toFixed(2)}) < EMA21 (${locE21!.toFixed(2)})`,
+            ],
+          );
           break;
         }
       }
     }
 
-    // 4. Engulfing Structure Shift (strong candle engulfs previous opposing candle + breaks momentum)
-    if (!found && body >= 0.75 * locAtr) {
-      const bullEngulf = c.close > c.open && prev.close < prev.open && c.close > prev.high && c.open <= prev.close + 0.2 * locAtr;
-      const bearEngulf = c.close < c.open && prev.close > prev.open && c.close < prev.low && c.open >= prev.close - 0.2 * locAtr;
-      if (bullEngulf && (!Number.isFinite(locRsi) || locRsi! < 72)) {
-        let conf = 68;
-        const reasons = ['Bullish engulfing candle broke above previous bar high'];
-        if (Number.isFinite(locE9) && Number.isFinite(locE21) && locE9! > locE21!) {
-          conf += 7;
-          reasons.push('M5 EMA9 above EMA21 supports upside');
-        }
-        if (h1Trend === 'UP') {
-          conf += 7;
-          reasons.push('Aligned with 1H UP trend');
-        }
-        found = makePlan(c.time, 'BUY', 'ENGULFING_BOS', 'Bullish Engulfing Shift', c.close, Math.min(c.low, prev.low) - 0.25 * locAtr, locAtr, conf, reasons);
-      } else if (bearEngulf && (!Number.isFinite(locRsi) || locRsi! > 28)) {
-        let conf = 68;
-        const reasons = ['Bearish engulfing candle broke below previous bar low'];
-        if (Number.isFinite(locE9) && Number.isFinite(locE21) && locE9! < locE21!) {
-          conf += 7;
-          reasons.push('M5 EMA9 below EMA21 supports downside');
-        }
-        if (h1Trend === 'DOWN') {
-          conf += 7;
-          reasons.push('Aligned with 1H DOWN trend');
-        }
-        found = makePlan(c.time, 'SELL', 'ENGULFING_BOS', 'Bearish Engulfing Shift', c.close, Math.max(c.high, prev.high) + 0.25 * locAtr, locAtr, conf, reasons);
+    // 4. Trend-Pullback Engulfing Break of Structure (never chases unaligned mid-chop spikes)
+    if (
+      !found &&
+      body >= 0.55 * locAtr &&
+      body <= 1.65 * locAtr &&
+      Number.isFinite(locE9) &&
+      Number.isFinite(locE21) &&
+      Number.isFinite(locE9Prev) &&
+      Number.isFinite(locE21Prev)
+    ) {
+      const prev5 = candles.slice(i - 5, i);
+      const p5High = Math.max(...prev5.map((b) => b.high));
+      const p5Low = Math.min(...prev5.map((b) => b.low));
+      const minLow2 = Math.min(c.low, prev.low);
+      const maxHigh2 = Math.max(c.high, prev.high);
+
+      const bullBos =
+        barHtfTrend === 'UP' &&
+        locE9! > locE21! &&
+        locE9! > locE9Prev! &&
+        locE21! >= locE21Prev! &&
+        c.close > c.open &&
+        prev.close < prev.open &&
+        minLow2 <= locE9! + 0.15 * locAtr &&
+        minLow2 >= locE21! - 0.35 * locAtr &&
+        c.close > prev.high &&
+        c.close >= p5High - 0.15 * locAtr &&
+        closePosBuy >= 0.68 &&
+        (!Number.isFinite(locRsi) || (locRsi! >= 45 && locRsi! <= 66));
+
+      const bearBos =
+        barHtfTrend === 'DOWN' &&
+        locE9! < locE21! &&
+        locE9! < locE9Prev! &&
+        locE21! <= locE21Prev! &&
+        c.close < c.open &&
+        prev.close > prev.open &&
+        maxHigh2 >= locE9! - 0.15 * locAtr &&
+        maxHigh2 <= locE21! + 0.35 * locAtr &&
+        c.close < prev.low &&
+        c.close <= p5Low + 0.15 * locAtr &&
+        closePosSell >= 0.68 &&
+        (!Number.isFinite(locRsi) || (locRsi! >= 34 && locRsi! <= 55));
+
+      if (bullBos) {
+        foundTrigger = 'ENGULFING_BOS';
+        found = makePlan(c.time, 'BUY', 'ENGULFING_BOS', 'Bullish Pullback BOS', c.close, minLow2 - 0.25 * locAtr, locAtr, 78, [
+          'Pullback into rising EMA9/21 engulfed prior bar and broke structure higher',
+          'Aligned with higher-timeframe UP trend and momentum slope',
+        ]);
+      } else if (bearBos) {
+        foundTrigger = 'ENGULFING_BOS';
+        found = makePlan(c.time, 'SELL', 'ENGULFING_BOS', 'Bearish Pullback BOS', c.close, maxHigh2 + 0.25 * locAtr, locAtr, 78, [
+          'Pullback into falling EMA9/21 engulfed prior bar and broke structure lower',
+          'Aligned with higher-timeframe DOWN trend and momentum slope',
+        ]);
       }
     }
 
     if (found) {
+      // Opposing Order Block wall clearance check: never buy straight into an unmitigated Bearish OB ceiling (or sell into Bullish OB floor)
+      const blockedByWall =
+        found.side === 'BUY'
+          ? activeObs.some((z) => z.side === 'BEARISH' && z.low > found!.entry && z.low - found!.entry < found!.slDistance * 0.65)
+          : activeObs.some((z) => z.side === 'BULLISH' && z.high < found!.entry && found!.entry - z.high < found!.slDistance * 0.65);
+      if (blockedByWall) continue;
+
       // Apply chronological lessons learned ONLY from trades that finished before bar i
       const pastCompleted = completedLog.filter((item) => item.closedIdx < i);
       const lp = buildLearningProfile(pastCompleted, candles, blockedByLearning);
       const rawConf = found.confidence;
 
       const isCounterH1 =
-        (found.side === 'BUY' && h1Trend === 'DOWN') ||
-        (found.side === 'SELL' && h1Trend === 'UP');
+        (found.side === 'BUY' && barHtfTrend === 'DOWN') ||
+        (found.side === 'SELL' && barHtfTrend === 'UP');
       const isCounterM15 =
-        (found.side === 'BUY' && m15Trend === 'DOWN') ||
-        (found.side === 'SELL' && m15Trend === 'UP');
+        (found.side === 'BUY' && barM15Trend === 'DOWN') ||
+        (found.side === 'SELL' && barM15Trend === 'UP');
       const isDualAligned =
-        (found.side === 'BUY' && h1Trend === 'UP' && m15Trend === 'UP') ||
-        (found.side === 'SELL' && h1Trend === 'DOWN' && m15Trend === 'DOWN');
+        (found.side === 'BUY' && barHtfTrend === 'UP' && barM15Trend === 'UP') ||
+        (found.side === 'SELL' && barHtfTrend === 'DOWN' && barM15Trend === 'DOWN');
 
-      const patDelta = lp.patternAdjustments[`${found.side}:${found.trigger}`] ?? 0;
+      const patDelta = lp.patternAdjustments[`${found.side}:${foundTrigger}`] ?? 0;
       const counterDelta = isCounterH1 ? -lp.counterTrendPenalty : 0;
-      // Strict HTF protection: strongly penalize fighting 1H trend (-12% if both 1H & 15M oppose, -8% if 1H opposes), reward dual alignment (+4%)
       const htfDelta =
         isCounterH1 && isCounterM15 ? -12 : isCounterH1 ? -8 : isDualAligned ? 4 : 0;
       const adaptedConf = Math.max(40, Math.min(96, Math.round(rawConf + patDelta + counterDelta + htfDelta)));
 
       if (rawConf >= 74 && adaptedConf < 74) {
         blockedByLearning++;
-        continue; // Self-learning or dual-HTF filter blocked a counter-trend / repeat mistake!
+        continue;
       }
       if (adaptedConf < 74) continue;
 
       found.confidence = adaptedConf;
-      if (isDualAligned) found.reasons.push('1H + 15M both aligned with trade direction (+4% conf)');
-      // Apply learned SL wick cushion if recent SLs were quick-wick stop-outs
+      if (isDualAligned) found.reasons.push('HTF + MTF trend aligned with trade direction (+4% conf)');
       if (lp.extraSlAtrBuffer > 0) {
         const extra = r2(lp.extraSlAtrBuffer * locAtr);
         const newSlDist = r2(Math.min(Math.max(8.5, locAtr * 2.6), found.slDistance + extra));
@@ -387,9 +709,8 @@ export function analyzeCandleSignals(
       found.closedAtIndex = ev.closedAtIndex;
       recentSignals.push(found);
       if (ev.closedAtIndex !== null) {
-        completedLog.push({ sig: found, entryIdx: i, closedIdx: ev.closedAtIndex, h1TrendAtEntry: h1Trend });
+        completedLog.push({ sig: found, entryIdx: i, closedIdx: ev.closedAtIndex, h1TrendAtEntry: barHtfTrend });
       }
-      // Lock ALL new signals until this trade finishes (TP2/BE/SL), or forever if still OPEN/TP1!
       lockedUntilIdx = ev.closedAtIndex !== null ? ev.closedAtIndex + 1 : closedEnd;
     }
   }
@@ -397,7 +718,6 @@ export function analyzeCandleSignals(
   const finalLearning = buildLearningProfile(completedLog, candles, blockedByLearning);
   recentSignals.reverse(); // newest first
 
-  // If a confirmed signal is currently OPEN or riding TP1 -> TP2, keep it strictly locked as the ONLY active trade!
   const activeLocked = recentSignals.find((s) => s.outcome === 'OPEN' || s.outcome === 'TP1');
 
   if (activeLocked) {
@@ -421,7 +741,6 @@ export function analyzeCandleSignals(
     };
   }
 
-  // Otherwise: NO clear confirmed setup right now — stay calmly on WAIT (never spam weak guesses!)
   const waitReasons: string[] = [];
   if (h1Trend) waitReasons.push(`1H trend is ${h1Trend} · ${tf.toUpperCase()} EMA9/21 is ${emaBias}`);
   if (structure.nearestAbove) {

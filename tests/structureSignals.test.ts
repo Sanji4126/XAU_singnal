@@ -37,3 +37,20 @@ test('analyzeCandleSignals handles short candle arrays gracefully', () => {
   assert.equal(res.activeSetup, null);
   assert.deepEqual(res.recentSignals, []);
 });
+
+test('analyzeCandleSignals preserves historical completed trades without retroactive look-ahead erasure', () => {
+  // Find a sub-slice of realM5 that produces at least one completed (TP2/BE/SL) signal
+  const sliceA = realM5.slice(0, 320);
+  const resA = analyzeCandleSignals(sliceA, { timeframe: '5m' });
+  const completedA = resA.recentSignals.filter((s) => s.outcome === 'TP2' || s.outcome === 'BE' || s.outcome === 'SL');
+  assert.ok(completedA.length >= 1, 'expected at least 1 completed signal in sliceA');
+  const target = completedA[completedA.length - 1]!;
+
+  // Advance 25 bars forward (inside the 180-bar scan window) — even if price later mitigates the zone,
+  // causal tracking must preserve the exact historical signal ID and outcome without erasing it!
+  const sliceB = realM5.slice(0, 345);
+  const resB = analyzeCandleSignals(sliceB, { timeframe: '5m' });
+  const match = resB.recentSignals.find((s) => s.id === target.id);
+  assert.ok(match, `historical signal ${target.id} (${target.outcome}) must not be retroactively erased`);
+  assert.equal(match.outcome, target.outcome);
+});

@@ -48,7 +48,8 @@ export function buildLearningProfile(
 
   for (const item of completed) {
     const { sig, entryIdx, closedIdx, h1TrendAtEntry } = item;
-    const key = `${sig.side}:${sig.trigger}`;
+    const trigger: StructureTrigger = sig.trigger ?? 'OB_REJECTION';
+    const key = `${sig.side}:${trigger}`;
     const cur = stats.get(key) ?? { wins: 0, losses: 0, consecLosses: 0 };
 
     const isWin = sig.outcome === 'TP2' || sig.outcome === 'BE';
@@ -91,7 +92,7 @@ export function buildLearningProfile(
       mistakes.push({
         time: sig.time,
         side: sig.side,
-        trigger: sig.trigger,
+        trigger,
         cause,
         note,
       });

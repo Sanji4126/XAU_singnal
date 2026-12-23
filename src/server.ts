@@ -211,7 +211,12 @@ export function createServer(
         h1Trend: st.context.indicators?.h1Trend ?? null,
         m15Trend: st.context.indicators?.m15Trend ?? null,
       });
-      if (tf === '5m') {
+      if (
+        tf === '5m' &&
+        !st.context.guard.news.locked &&
+        !st.context.guard.rollover &&
+        !st.context.guard.weekend
+      ) {
         structurePaper.onLiveSetup(analysis.activeSetup, Date.now());
       }
       json(
@@ -244,14 +249,20 @@ export function createServer(
           engine.onCandle((candle, closed) => {
             if (closed) {
               const st = engine.getState();
-              const chart = engine.getChartData ? engine.getChartData('5m') : { candles: st.candles };
-              const analysis = analyzeCandleSignals(chart.candles, {
-                timeframe: '5m',
-                spotPrice: st.lastTick?.price ?? candle.close,
-                h1Trend: st.context.indicators?.h1Trend ?? null,
-                m15Trend: st.context.indicators?.m15Trend ?? null,
-              });
-              structurePaper.onLiveSetup(analysis.activeSetup, Date.now());
+              if (
+                !st.context.guard.news.locked &&
+                !st.context.guard.rollover &&
+                !st.context.guard.weekend
+              ) {
+                const chart = engine.getChartData ? engine.getChartData('5m') : { candles: st.candles };
+                const analysis = analyzeCandleSignals(chart.candles, {
+                  timeframe: '5m',
+                  spotPrice: st.lastTick?.price ?? candle.close,
+                  h1Trend: st.context.indicators?.h1Trend ?? null,
+                  m15Trend: st.context.indicators?.m15Trend ?? null,
+                });
+                structurePaper.onLiveSetup(analysis.activeSetup, Date.now());
+              }
             }
             broadcast('candle', { candle, closed });
           }),

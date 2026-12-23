@@ -622,6 +622,7 @@ function buildDemoSignal(){
     entry:p,stopLoss:+(p-slDist).toFixed(2),tp1:+(p+slDist).toFixed(2),tp2:+(p+slDist*2.0).toFixed(2),
     takeProfit:+(p+slDist*2.0).toFixed(2),rr:2.0,slDistance:slDist,slPoints:Math.round(slDist/(r.pointSize||0.01)),lots:lots,
     riskUsd:+(lots*slDist*r.contractSize).toFixed(2),riskPct:r.riskPct,confidence:82,
+    reasons:['M5 Trend Pullback with H1 UP & rising EMA9 > EMA21','Pullback bounced off EMA9 zone with strong bullish close','Protected SL $4.50 · Targets 1.0R / 2.0R'],
     warnings:['DEMO PREVIEW — DO NOT PLACE IN MT5'],
     timeMachine:{replays:2000,horizonMin:240,tp1Pct:61.5,tp2Pct:42.0,slPct:34.2,neitherPct:4.3,avgR:0.39,verdict:'FAVORABLE'},
     gatekeeper:{action:'TAKE',score:91,summary:'All key checks aligned.',pillars:[]},
@@ -761,10 +762,11 @@ function renderSetup(){
     vBar='<div class="vbar '+esc(act)+'"><span>'+vIcon+sc+'</span><span>'+esc(odds)+'</span></div>';
   }
   var copyAll=s.side+' '+s.symbol+' | Lots '+s.lots.toFixed(2)+' | Entry '+s.entry.toFixed(2)+' | SL '+s.stopLoss.toFixed(2)+' | TP1 '+s.tp1.toFixed(2)+' | TP2 '+s.tp2.toFixed(2);
+  var whyHtml=(s.reasons&&s.reasons.length)?'<div class="sig-warn" style="border-color:var(--bd);background:var(--card2);color:var(--tx);margin-bottom:8px"><b>Why triggered:</b><ul style="margin:4px 0 0;padding-left:16px">'+s.reasons.map(function(r){return '<li>'+esc(r)+'</li>'}).join('')+'</ul></div>':'';
   var html='<div class="ticket-head '+esc(s.side)+'"><div><div class="ticket-side">'+(s.side==='BUY'?'🟢 BUY':'🔴 SELL')+' '+esc(s.symbol)+'</div>'+
     '<div class="sub">'+esc(setupLabel(s.setup))+' · Grade <b>'+esc(setupGrade(s.confidence))+'</b></div></div>'+
     '<div class="ticket-exp" id="sigExpTxt">⏱ '+remM+'m '+String(remS).padStart(2,'0')+'s</div></div>'+vBar+pChk+
-    '<div class="rprog" id="sigProgBox"></div>'+
+    '<div class="rprog" id="sigProgBox"></div>'+whyHtml+
     '<div class="rows">'+
       '<button type="button" class="crow lots" data-copy="'+s.lots.toFixed(2)+'" data-label="Lots"><div class="crow-l"><span class="crow-name">1. Volume (Lots)</span><span class="crow-hint">Risks $'+s.riskUsd.toFixed(2)+' ('+s.riskPct+'%)</span></div><div class="crow-r"><span class="crow-val">'+s.lots.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
       '<button type="button" class="crow" data-copy="'+s.entry.toFixed(2)+'" data-label="Entry"><div class="crow-l"><span class="crow-name">2. Entry Price</span><span class="crow-hint">Compare with MT5</span></div><div class="crow-r"><span class="crow-val">'+s.entry.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+

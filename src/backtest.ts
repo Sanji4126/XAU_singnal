@@ -9,6 +9,9 @@ import { isRollover, isWeekendClosed, sessionOf, tradingDayKey } from './time.ts
 import { hasTier1At0830, newsStatus } from './macro/calendar.ts';
 import { parseYahooChart } from './feed/yahoo.ts';
 import { generateSimCandles } from './feed/sim.ts';
+import { runTimeMachine } from './timemachine.ts';
+import { analyzeStructure } from './structure.ts';
+import { evaluateGatekeeper } from './gatekeeper.ts';
 
 export interface BacktestResult {
   trades: TrackedSignal[];
@@ -23,7 +26,7 @@ export interface BacktestResult {
 
 const r2 = (x: number): number => Math.round(x * 100) / 100;
 const r3 = (x: number): number => Math.round(x * 1000) / 1000;
-const WINDOW = 700;
+const WINDOW = 1500;
 
 function resolveCandleOnTrade(
   trade: TrackedSignal,
@@ -185,6 +188,36 @@ export function backtest(
       if (slDist <= 0) continue;
       const rr = r2(Math.abs(cand.tp2 - entry) / slDist);
 
+      const session = sessionOf(now);
+      let timeMachine = null;
+      let gatekeeper = null;
+      if (cfg.gatekeeperBlockSkip) {
+        timeMachine = runTimeMachine(winM5, {
+          side: cand.side,
+          entry,
+          stopLoss: cand.stopLoss,
+          tp1: cand.tp1,
+          tp2: cand.tp2,
+          tp1ClosePct: risk.tp1ClosePct,
+        });
+        const structure = analyzeStructure(winM5, entry);
+        gatekeeper = evaluateGatekeeper({
+          side: cand.side,
+          entry,
+          slDistance: slDist,
+          rr,
+          confidence: cand.confidence,
+          h1Trend: indicators?.h1Trend ?? null,
+          m15Trend: indicators?.m15Trend ?? null,
+          session,
+          dxy: 'DISABLED',
+          newsLocked: false,
+          timeMachine,
+          structure,
+        });
+        if (gatekeeper.action === 'SKIP') continue;
+      }
+
       const targetRiskUsd = risk.accountBalance * (dailyNow.riskPctNow / 100);
       const sizing = positionSize(entry, cand.stopLoss, targetRiskUsd, risk);
 
@@ -210,13 +243,15 @@ export function backtest(
         timeframe: cfg.timeframe,
         regime: regime.state,
         adx: regime.adx,
-        session: sessionOf(now),
+        session,
         dxy: 'DISABLED',
         feed: 'backtest',
         priceSource: 'spot',
         spread: spreadUsd,
         warnings: [],
         expiresAt: now + risk.signalExpiryMin * 60_000,
+        timeMachine,
+        gatekeeper,
         status: 'OPEN',
         resultR: 0,
         updatedAt: now,
