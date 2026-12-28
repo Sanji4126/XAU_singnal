@@ -11,6 +11,8 @@ import {
   hasTier1At0830,
   isFedEvent,
   newsStatus,
+  newsWindows,
+  overlappingNews,
   parseForexFactory,
   parseNewsFile,
 } from '../src/macro/calendar.ts';
@@ -229,4 +231,15 @@ test('createCalendar: fetches live, falls back to file, keeps last good events',
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('news overlap rejects candles spanning the lock end and accepts the next clean candle', () => {
+  const time = Date.parse('2026-12-15T13:30:00Z');
+  const event = { time, title: 'CPI', currency: 'usd', impact: 'HIGH' };
+  const windows = newsWindows([event]);
+  const minutes = (n: number) => time + n * 60000;
+  assert.equal(overlappingNews(windows, minutes(28), minutes(33)), event);
+  assert.equal(overlappingNews(windows, minutes(30), minutes(35)), undefined);
+  assert.equal(overlappingNews(windows, minutes(-35), minutes(-30)), event);
+  assert.equal(overlappingNews(windows, minutes(-45), minutes(-40)), undefined);
 });

@@ -49,9 +49,10 @@ export function buildEdgeScorecard(
   m5: Candle[],
   cfg: StrategyConfig = DEFAULT_STRATEGY,
   risk: RiskConfig = DEFAULT_RISK,
-  opts: { spreadUsd?: number; slippageUsd?: number } = {},
+  opts: Parameters<typeof backtest>[3] = {},
 ): EdgeScorecard {
   const res = backtest(m5, cfg, risk, {
+    ...opts,
     spreadUsd: opts.spreadUsd ?? 0.25,
     slippageUsd: opts.slippageUsd ?? 0.05,
   });

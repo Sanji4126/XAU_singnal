@@ -86,7 +86,7 @@ async function main(): Promise<void> {
   }
 
   const runAuditReport = async (): Promise<string> => {
-    const res = await runWeeklyAudit(cfg, { fallbackCandles: engine.getState().candles });
+    const res = await runWeeklyAudit(cfg, { fallbackCandles: engine.getState().candles, news: engine.getNewsEvents?.() });
     return res.reportHtml;
   };
 

@@ -132,9 +132,13 @@ The upgrade runs locally in the existing TypeScript analyzer. It does not call a
 
 ### Forward candle replay
 
-Run `node src/candleAudit.ts tests/fixtures/yahoo-gc-5m.json 0.3` to evaluate sequential decisions with next-bar opening entries, 50% TP1 exits, adverse OHLC ordering and a round-trip price cost of $0.30 per ounce. The input can also be an oldest-first Candle JSON array. Results include closed and unresolved counts, returns in initial-risk units and closed-trade drawdown. Open-position floating losses are excluded from that drawdown. This replay does not model news calendars or actual broker fills.
+Run `node src/candleAudit.ts tests/fixtures/yahoo-gc-5m.json 0.3` to evaluate sequential decisions with next-bar opening entries, 50% TP1 exits, adverse OHLC ordering and a round-trip price cost of $0.30 per ounce. The input can also be an oldest-first Candle JSON array. Results include closed and unresolved counts, returns in initial-risk units and closed-trade drawdown. Open-position floating losses are excluded from that drawdown. Append `--news tests/fixtures/ff-calendar.json` to apply the default USD high-impact filter to supplied events. The replay assumes simulated fills. Calendar coverage may be partial.
 
 The bundled 944-bar futures fixture produced 19 closed trades, 11 wins, 8 losses and -1.16R under those assumptions, with one unresolved position. This is a diagnostic sample, not evidence of live profitability. The live structure paper tracker now validates current entry prices, stale signals, affordable lot sizes and configured risk percentage. Opening spread is charged once, and server entry paths respect the full engine guard result.
+
+### Economic release filter
+
+The live engine, chart and historical audits skip new setups when any part of the trigger candle overlaps a configured news blackout. A candle starting at the end of a completed blackout is eligible. Existing position tracking continues through news. The calendar uses scheduled times only. Missing events cannot be filtered. The rationale comes from [Elder, Miao and Ramchander on metal futures](https://ideas.repec.org/a/eee/jbfina/v36y2012i1p51-65.html). The timing windows are strategy settings.
 
 ### Live entry checks
 

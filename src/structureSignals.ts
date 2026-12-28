@@ -1,3 +1,5 @@
+import { overlappingNews } from './macro/calendar.ts';
+import type { NewsWindow } from './macro/calendar.ts';
 import type { Candle, MarketStructure, Side } from './types.ts';
 import { aggregateCandles, timeframeMs } from './candles.ts';
 import { atr, ema, rsi } from './indicators.ts';
@@ -279,6 +281,7 @@ export function analyzeCandleSignals(
     timeframe?: '5m' | '15m' | '1h';
     spotPrice?: number | null;
     confirmSweeps?: boolean;
+    newsWindows?: NewsWindow[];
     h1Trend?: 'UP' | 'DOWN' | 'FLAT' | null;
     m15Trend?: 'UP' | 'DOWN' | 'FLAT' | null;
   } = {},
@@ -367,6 +370,14 @@ export function analyzeCandleSignals(
     const prev = candles[i - 1]!;
     const barCloseTime = c.time + tfMs;
     if (isWeekendClosed(barCloseTime) || isRollover(barCloseTime)) continue;
+
+    const event = overlappingNews(opts.newsWindows ?? [], c.time, barCloseTime);
+    if (event) {
+      if (i === lastIdx) latestRejection = [
+        `Candle overlapped ${event.title}. Waiting for a full candle outside the news window.`,
+      ];
+      continue;
+    }
 
     const rng = c.high - c.low;
     const locAtr = Number.isFinite(atrArr[i]) && atrArr[i]! > 0 ? atrArr[i]! : lastAtr;

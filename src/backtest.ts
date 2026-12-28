@@ -6,7 +6,7 @@ import { computeIndicators, computeLevels, computeRegime } from './indicators.ts
 import { evaluateSetups } from './strategy.ts';
 import { createDailyRiskTracker, positionSize } from './risk.ts';
 import { isRollover, isWeekendClosed, sessionOf, tradingDayKey } from './time.ts';
-import { hasTier1At0830, newsStatus } from './macro/calendar.ts';
+import { hasTier1At0830, newsWindows, overlappingNews, defaultNewsPolicy, type NewsPolicy } from './macro/calendar.ts';
 import { parseYahooChart } from './feed/yahoo.ts';
 import { generateSimCandles } from './feed/sim.ts';
 import { runTimeMachine } from './timemachine.ts';
@@ -97,12 +97,14 @@ export function backtest(
   m5: Candle[],
   cfg: StrategyConfig,
   risk: RiskConfig,
-  opts: { spreadUsd?: number; slippageUsd?: number; news?: NewsEvent[] } = {},
+  opts: { spreadUsd?: number; slippageUsd?: number; news?: NewsEvent[]; newsPolicy?: NewsPolicy } = {},
 ): BacktestResult {
   const spreadUsd = opts.spreadUsd ?? 0.25;
   const slippageUsd = opts.slippageUsd ?? 0.05;
   const adverseCost = spreadUsd / 2 + slippageUsd;
   const newsEvents = opts.news ?? [];
+  const policy = opts.newsPolicy ?? defaultNewsPolicy;
+  const windows = newsWindows(newsEvents, policy);
   const tfMs = timeframeMs(cfg.timeframe);
 
   const trades: TrackedSignal[] = [];
@@ -127,15 +129,7 @@ export function backtest(
     if (i < 60 || active.length > 0) continue;
     if (isWeekendClosed(now) || isRollover(now)) continue;
 
-    const nStat = newsStatus(newsEvents, now, {
-      preMin: 30,
-      postMin: 30,
-      currencies: ['USD'],
-      impacts: ['High'],
-      source: newsEvents.length > 0 ? 'file' : 'none',
-      stale: false,
-    });
-    if (nStat.locked) continue;
+    if (overlappingNews(windows, bar.time, now)) continue;
 
     const daily = dailyTracker.state(now);
     if (daily.locked) continue;
@@ -158,7 +152,7 @@ export function backtest(
     const h1 = aggregateCandles(winM5, '1h', true);
     const indicators = computeIndicators(winM5, m15, h1, cfg);
     const levels = computeLevels(winM5, now, cfg);
-    const tier1NewsToday = hasTier1At0830(newsEvents, now, ['USD'], ['High']);
+    const tier1NewsToday = hasTier1At0830(newsEvents, now, policy.currencies, policy.impacts);
 
     const candidates = evaluateSetups({
       now,

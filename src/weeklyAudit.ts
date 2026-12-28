@@ -1,4 +1,5 @@
-import type { AppConfig, Candle } from './types.ts';
+import { configuredNewsPolicy } from './macro/calendar.ts';
+import type { AppConfig, Candle, NewsEvent } from './types.ts';
 import { parseYahooChart, yahooChartUrl } from './feed/yahoo.ts';
 import { buildEdgeScorecard } from './scorecard.ts';
 import type { EdgeScorecard } from './scorecard.ts';
@@ -50,6 +51,7 @@ export function formatWeeklyAuditReport(sc: EdgeScorecard, warnings: string[]): 
   const lines = [
     `📋 <b>Weekly Gold Strategy Audit (${sc.daysCovered}d · ${sc.bars.toLocaleString()} bars)</b>`,
     statusHead,
+    'News filters cover supplied calendar dates only.',
     '',
     `Overall: <b>${sc.wins}W / ${sc.losses}L (${sc.winRatePct}% WR)</b> · PF <b>${sc.profitFactor.toFixed(2)}</b> · <b>${totalRStr}</b> · Max DD -${sc.maxDrawdownR.toFixed(2)}R`,
     '',
@@ -67,8 +69,8 @@ export function formatWeeklyAuditReport(sc: EdgeScorecard, warnings: string[]): 
  * Evaluates a candle history slice with the user's exact enabled setups & risk config,
  * flagging any active setup that dropped below Profit Factor 1.0 over >= 5 trades.
  */
-export function evaluateWeeklyAudit(candles: Candle[], cfg: AppConfig): WeeklyAuditResult {
-  const scorecard = buildEdgeScorecard(candles, cfg.strategy, cfg.risk);
+export function evaluateWeeklyAudit(candles: Candle[], cfg: AppConfig, news: NewsEvent[] = []): WeeklyAuditResult {
+  const scorecard = buildEdgeScorecard(candles, cfg.strategy, cfg.risk, { news, newsPolicy: configuredNewsPolicy(cfg) });
   const warnings: string[] = [];
 
   for (const s of scorecard.setups) {
@@ -95,7 +97,7 @@ export function evaluateWeeklyAudit(candles: Candle[], cfg: AppConfig): WeeklyAu
  */
 export async function runWeeklyAudit(
   cfg: AppConfig,
-  opts: { fetchFn?: typeof fetch; fallbackCandles?: Candle[] } = {},
+  opts: { fetchFn?: typeof fetch; fallbackCandles?: Candle[]; news?: NewsEvent[] } = {},
 ): Promise<WeeklyAuditResult> {
   const fetchFn = opts.fetchFn ?? fetch;
   let candles: Candle[] = [];
@@ -115,7 +117,7 @@ export async function runWeeklyAudit(
   if (candles.length < 100 && opts.fallbackCandles && opts.fallbackCandles.length > candles.length) {
     candles = opts.fallbackCandles;
   }
-  return evaluateWeeklyAudit(candles, cfg);
+  return evaluateWeeklyAudit(candles, cfg, opts.news);
 }
 
 /**

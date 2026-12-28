@@ -22,7 +22,7 @@ import { createSignalBus } from './signalBus.ts';
 import type { SignalBus } from './signalBus.ts';
 import { createFeed } from './feed/index.ts';
 import { createDxySource, dxySnapshot, dxyVerdict } from './macro/dxy.ts';
-import { createCalendar, hasTier1At0830, newsStatus } from './macro/calendar.ts';
+import { configuredNewsPolicy, createCalendar, hasTier1At0830, newsStatus, newsWindows, overlappingNews } from './macro/calendar.ts';
 import { runTimeMachine } from './timemachine.ts';
 import { analyzeStructure } from './structure.ts';
 import { evaluateGatekeeper } from './gatekeeper.ts';
@@ -149,10 +149,7 @@ export function createEngine(
 
     const news: NewsStatus = calendarSource
       ? newsStatus(calendarSource.events(), now, {
-          preMin: cfg.newsPreMin,
-          postMin: cfg.newsPostMin,
-          currencies: cfg.newsCurrencies,
-          impacts: cfg.newsImpacts,
+          ...configuredNewsPolicy(cfg),
           source: calendarSource.source(),
           stale: calendarSource.stale(),
         })
@@ -243,6 +240,14 @@ export function createEngine(
 
         const ctxNow = tick.time;
         const ctx = buildContext(ctxNow);
+        if (calendarSource && ctx.guard.allowed) {
+          const windows = newsWindows(calendarSource.events(), configuredNewsPolicy(cfg));
+          const event = overlappingNews(windows, closed.time, ctxNow);
+          if (event) {
+            ctx.guard.allowed = false;
+            ctx.guard.reasons.push(`Trigger candle overlapped ${event.title}`);
+          }
+        }
         safeEach(contextL, (l) => l(ctx));
 
         if (ctx.guard.allowed && tick.time - closed.time < 2 * timeframeMs(cfg.timeframe)) {
@@ -511,7 +516,9 @@ export function createEngine(
       if (scorecardCache && scorecardCache.key === key && now - scorecardCache.at < 300_000) {
         return scorecardCache.data;
       }
-      const data = buildEdgeScorecard(bars, cfg.strategy, cfg.risk);
+      const data = buildEdgeScorecard(bars, cfg.strategy, cfg.risk, {
+        news: calendarSource?.events(), newsPolicy: configuredNewsPolicy(cfg),
+      });
       scorecardCache = { key, at: now, data };
       return data;
     },

@@ -1,3 +1,4 @@
+import { newsWindows, parseNewsFile, type NewsWindow } from './macro/calendar.ts';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import type { Candle } from './types.ts';
@@ -6,7 +7,7 @@ import type { StructureSignalItem } from './structureSignals.ts';
 import { parseYahooChart } from './feed/yahoo.ts';
 
 /** Forward replay: each decision sees closed bars plus only the next opening quote. */
-export function auditCandleSignals(candles: Candle[], costUsd = 0.3, confirmSweeps = false) {
+export function auditCandleSignals(candles: Candle[], costUsd = 0.3, confirmSweeps = false, windows: NewsWindow[] = []) {
   if (!Number.isFinite(costUsd) || costUsd < 0) throw new Error('Cost must be finite and nonnegative');
   const results: Array<{ id: string; trigger: string; resultR: number; exitTime: number }> = [];
   let active: { signal: StructureSignalItem; entry: number; risk: number; partial: boolean } | null = null;
@@ -19,7 +20,7 @@ export function auditCandleSignals(candles: Candle[], costUsd = 0.3, confirmSwee
     if (!active) {
       const opening = { ...bar, high: bar.open, low: bar.open, close: bar.open, volume: 1 };
       const history = [...candles.slice(Math.max(0, i - 199), i), opening];
-      const analysis = analyzeCandleSignals(history, { timeframe: '5m', spotPrice: bar.open, confirmSweeps });
+      const analysis = analyzeCandleSignals(history, { timeframe: '5m', spotPrice: bar.open, confirmSweeps, newsWindows: windows });
       const signal = analysis.activeSetup;
       if (signal && signal.time === candles[i - 1].time && signal.outcome === 'OPEN') {
         const entry = bar.open;
@@ -74,5 +75,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!path) throw new Error('Usage: node src/candleAudit.ts <candles.json> [round-trip-cost-usd]');
   const input = JSON.parse(readFileSync(path, 'utf8'));
   const candles = Array.isArray(input) ? input : parseYahooChart(input).candles;
-  console.log(JSON.stringify(auditCandleSignals(candles, Number(process.argv[3] ?? 0.3), process.argv.includes('--confirm-sweeps')), null, 2));
+  const args = process.argv.slice(3);
+  const index = args.indexOf('--news');
+  const events = index < 0 ? [] : parseNewsFile(JSON.parse(readFileSync(args[index + 1], 'utf8')));
+  if (index >= 0 && !events.length) throw new Error('No valid calendar events');
+  const cost = args[0] && !args[0].startsWith('--') ? Number(args[0]) : 0.3;
+  const windows = newsWindows(events);
+  const report = auditCandleSignals(candles, cost, args.includes('--confirm-sweeps'), windows);
+  console.log(JSON.stringify({ ...report, newsEvents: windows.length }, null, 2));
 }

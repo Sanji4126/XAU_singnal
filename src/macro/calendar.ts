@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { CalendarSource, NewsEvent, NewsStatus } from '../types.ts';
+import type { AppConfig, CalendarSource, NewsEvent, NewsStatus } from '../types.ts';
 import { NY, nyDayKey, zonedParts } from '../time.ts';
 
 const DEFAULT_CACHE_FILE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'calendar-cache.json');
@@ -65,36 +65,59 @@ export function isFedEvent(title: string): boolean {
   return FED_RE.test(title);
 }
 
-/** Compute current news blackout status and next upcoming filtered event. */
+export interface NewsPolicy {
+  preMin: number;
+  postMin: number;
+  currencies: string[];
+  impacts: string[];
+}
+
+export function configuredNewsPolicy(cfg: AppConfig): NewsPolicy {
+  return {
+    preMin: cfg.newsPreMin, postMin: cfg.newsPostMin,
+    currencies: cfg.newsCurrencies, impacts: cfg.newsImpacts,
+  };
+}
+
+export const defaultNewsPolicy: NewsPolicy = {
+  preMin: 30, postMin: 30, currencies: ['USD'], impacts: ['High'],
+};
+
+/** Build once per replay so every bar uses the same event windows as live alerts. */
+export function newsWindows(events: NewsEvent[], policy: NewsPolicy = defaultNewsPolicy) {
+  const currencies = new Set(policy.currencies.map(value => value.toUpperCase()));
+  const impacts = new Set(policy.impacts.map(value => value.toUpperCase()));
+  return events
+    .filter(e => currencies.has(e.currency.toUpperCase()) && impacts.has(e.impact.toUpperCase()))
+    .sort((a, b) => a.time - b.time)
+    .map(event => {
+      const fed = isFedEvent(event.title);
+      return {
+        event,
+        start: event.time - (fed ? 15 : policy.preMin) * 60_000,
+        end: event.time + (fed ? 60 : policy.postMin) * 60_000,
+      };
+    });
+}
+
+export type NewsWindow = ReturnType<typeof newsWindows>[number];
+
+export function overlappingNews(windows: NewsWindow[], start: number, end: number) {
+  // The previous lock may end exactly at the opening of a clean new candle.
+  return windows.find(w => w.start <= end && (w.end > start || w.event.time === start))?.event;
+}
+
 export function newsStatus(
   events: NewsEvent[],
   now: number,
-  opts: {
-    preMin: number;
-    postMin: number;
-    currencies: string[];
-    impacts: string[];
-    source: 'live' | 'file' | 'none';
-    stale: boolean;
-  },
+  opts: NewsPolicy & { source: 'live' | 'file' | 'none'; stale: boolean },
 ): NewsStatus {
-  const filtered = events
-    .filter((e) => opts.currencies.includes(e.currency) && opts.impacts.includes(e.impact))
-    .sort((a, b) => a.time - b.time);
-
   let active: NewsEvent | null = null;
   let next: NewsEvent | null = null;
 
-  for (const e of filtered) {
-    const fed = isFedEvent(e.title);
-    const preMs = (fed ? 15 : opts.preMin) * 60_000;
-    const postMs = (fed ? 60 : opts.postMin) * 60_000;
-    if (active === null && now >= e.time - preMs && now <= e.time + postMs) {
-      active = e;
-    }
-    if (next === null && e.time > now) {
-      next = e;
-    }
+  for (const { event, start, end } of newsWindows(events, opts)) {
+    if (!active && now >= start && now <= end) active = event;
+    if (!next && event.time > now) next = event;
   }
 
   return {
@@ -116,7 +139,8 @@ export function hasTier1At0830(
 ): boolean {
   const todayNy = nyDayKey(now);
   for (const e of events) {
-    if (!currencies.includes(e.currency) || !impacts.includes(e.impact)) continue;
+    if (!currencies.some(c => c.toUpperCase() === e.currency.toUpperCase()) ||
+        !impacts.some(i => i.toUpperCase() === e.impact.toUpperCase())) continue;
     const p = zonedParts(e.time, NY);
     if (p.dateKey === todayNy && p.minutes === 8 * 60 + 30) {
       return true;
@@ -152,6 +176,7 @@ export function createCalendar(opts: {
       if (!res.ok) throw new Error(`Calendar HTTP ${res.status}`);
       const json: unknown = await res.json();
       const parsed = parseForexFactory(json);
+      if (!parsed.length) throw new Error('Empty or invalid weekly calendar');
       if (gen !== generation) return;
       currentEvents = parsed;
       currentSource = 'live';
@@ -169,6 +194,7 @@ export function createCalendar(opts: {
       try {
         const raw = await readFile(path, 'utf8');
         const parsed = parseNewsFile(JSON.parse(raw));
+        if (!parsed.length) continue;
         if (gen !== generation) return;
         currentEvents = parsed;
         currentSource = 'file';

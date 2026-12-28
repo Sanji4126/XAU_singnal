@@ -1,3 +1,4 @@
+import { configuredNewsPolicy, newsWindows } from './macro/calendar.ts';
 import { createServer as createHttpServer } from 'node:http';
 import type { IncomingMessage, ServerResponse, Server } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
@@ -36,6 +37,10 @@ export function createServer(
     minRR: cfg.strategy.minRR,
   });
   let keepalive: ReturnType<typeof setInterval> | null = null;
+
+  function chartNews() {
+    return newsWindows(engine.getNewsEvents?.() ?? [], configuredNewsPolicy(cfg));
+  }
 
   function liveAnalysis(analysis: StructureAnalysis, state: ReturnType<Engine['getState']>) {
     const setup = analysis.activeSetup;
@@ -241,6 +246,7 @@ export function createServer(
         : { timeframe: tf, candles: st.candles, structure: st.structure ?? null };
       const analysis = analyzeCandleSignals(chart.candles, {
         timeframe: tf,
+        newsWindows: chartNews(),
         spotPrice: st.lastTick?.price ?? null,
         h1Trend: st.context.indicators?.h1Trend ?? null,
         m15Trend: st.context.indicators?.m15Trend ?? null,
@@ -279,6 +285,7 @@ export function createServer(
                 const chart = engine.getChartData ? engine.getChartData('5m') : { candles: st.candles };
                 const analysis = analyzeCandleSignals(chart.candles, {
                   timeframe: '5m',
+                  newsWindows: chartNews(),
                   spotPrice: st.lastTick?.price ?? candle.close,
                   h1Trend: st.context.indicators?.h1Trend ?? null,
                   m15Trend: st.context.indicators?.m15Trend ?? null,

@@ -51,5 +51,9 @@ describe('backtest', () => {
     assert.equal(t.resultR, -1);
     assert.equal(res.losses, 1);
     assert.equal(res.totalR, -1);
+    const news = [{ time: orStart - 12 * 60000, title: 'CPI', currency: 'USD', impact: 'High' }];
+    // The lock ends at 08:38, inside the 08:35-08:40 trigger candle.
+    const blocked = backtest(m5, CFG, { ...RISK, accountBalance: 2000 }, { news });
+    assert.equal(blocked.trades.length, 0);
   });
 });
