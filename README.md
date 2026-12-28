@@ -129,3 +129,9 @@ The upgrade runs locally in the existing TypeScript analyzer. It does not call a
 Run `node src/candleAudit.ts tests/fixtures/yahoo-gc-5m.json 0.3` to evaluate sequential decisions with next-bar opening entries, 50% TP1 exits, adverse OHLC ordering and a round-trip price cost of $0.30 per ounce. The input can also be an oldest-first Candle JSON array. Results include closed and unresolved counts, returns in initial-risk units and closed-trade drawdown. Open-position floating losses are excluded from that drawdown. This replay does not model news calendars or actual broker fills.
 
 The bundled 944-bar futures fixture produced 19 closed trades, 11 wins, 8 losses and -1.16R under those assumptions, with one unresolved position. This is a diagnostic sample, not evidence of live profitability. The live structure paper tracker now validates current entry prices, stale signals, affordable lot sizes and configured risk percentage. Opening spread is charged once, and server entry paths respect the full engine guard result.
+
+### Live entry checks
+
+The analyzer accepts a new entry for one bar after the trigger closes. It requires a quote received within 60 seconds, a passing market guard and no directional DXY veto. The entry panel uses the configured account and current daily risk percentage. The separate paper tracker sizes against its own balance on M5 candle closes. Both include the quoted spread or a $0.25 estimate in the stop budget and net TP2 ratio. The alert engine and its backtest skip trades whose minimum lot exceeds the risk budget.
+
+Use `node src/candleAudit.ts tests/fixtures/yahoo-gc-5m.json 0.3 --confirm-sweeps` to compare an experimental second-candle confirmation against the default replay. This experiment applies only to historical analysis. The replay evaluates candle setups independently of live quote freshness, account limits and external filters.

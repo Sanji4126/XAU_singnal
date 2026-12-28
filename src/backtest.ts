@@ -222,6 +222,8 @@ export function backtest(
       const targetRiskUsd = risk.accountBalance * (dailyNow.riskPctNow / 100);
       const sizing = positionSize(entry, cand.stopLoss, targetRiskUsd, risk);
 
+      if (sizing.overRisk) continue;
+
       const sig: TrackedSignal = {
         id: `${bar.time}-${cand.setup}-${cand.side}`,
         time: now,

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createStructurePaperTracker } from '../src/structurePaper.ts';
+import { checkStructureEntry, createStructurePaperTracker } from '../src/structurePaper.ts';
 import { DEFAULT_RISK } from '../src/config.ts';
 import type { CandleSignalItem } from '../src/structureSignals.ts';
 
@@ -91,4 +91,18 @@ describe('structurePaper (live forward-only 1-day $20 tracker)', () => {
     assert.equal(small.snapshot(now).openPosition, null);
   });
 
+});
+
+it('checks net reward, adverse moves and round-trip cost for both sides', () => {
+  const buy = makeSetup();
+  const sell = makeSetup({ side: 'SELL', stopLoss: 3654, tp1: 3646, tp2: 3642.8 });
+  for (const setup of [buy, sell]) {
+    const direction = setup.side === 'BUY' ? 1 : -1;
+    const live = checkStructureEntry(setup, 3650, 20, RISK);
+    assert.ok(live.allowed);
+    assert.equal(live.sizing.lots, 0.04);
+    assert.equal(checkStructureEntry(setup, 3650, 20, RISK, 0.6).allowed, false);
+    assert.equal(checkStructureEntry(setup, 3650 - direction * 3.6, 20, RISK).allowed, false);
+    assert.equal(checkStructureEntry(setup, 3650, 4, RISK).allowed, false);
+  }
 });

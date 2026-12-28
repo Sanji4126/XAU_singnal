@@ -43,7 +43,7 @@ describe('backtest', () => {
       { time: orStart + 1_200_000, open: 3707, high: 3735, low: 3690, close: 3730, volume: 200 },
     );
 
-    const res = backtest(m5, CFG, RISK, { spreadUsd: 0.4, slippageUsd: 0.1 });
+    const res = backtest(m5, CFG, { ...RISK, accountBalance: 2000 }, { spreadUsd: 0.4, slippageUsd: 0.1 });
     assert.equal(res.trades.length, 1);
     const t = res.trades[0];
     assert.equal(t.entry, 3707.3); // 3707 + (0.4/2 + 0.1) adverse

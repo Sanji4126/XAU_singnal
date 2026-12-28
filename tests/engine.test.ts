@@ -43,7 +43,7 @@ function makeFakeCalendar(events: NewsEvent[] = []): CalendarSource {
 
 describe('engine', () => {
   it('emits signal from scripted ticks, tracks TP1 -> BE via signal_update, and blocks on news & max losses', async () => {
-    const cfg = loadConfig('.nonexistent-env', { DXY_FILTER: 'false' });
+    const cfg = loadConfig('.nonexistent-env', { DXY_FILTER: 'false', ACCOUNT_BALANCE: '2000' });
     cfg.risk.maxConsecutiveLosses = 2;
 
     // Build 100+ trending M5 warm-up bars ending at 08:20 NY on 2026-12-15 (non-news day)
@@ -126,7 +126,7 @@ describe('engine', () => {
   });
 
   it('locks daily risk after maxConsecutiveLosses via SL updates', async () => {
-    const cfg = loadConfig('.nonexistent-env', { DXY_FILTER: 'false' });
+    const cfg = loadConfig('.nonexistent-env', { DXY_FILTER: 'false', ACCOUNT_BALANCE: '2000' });
     cfg.risk.maxConsecutiveLosses = 1; // lock after 1 loss for fast test
 
     const orStart = zonedTimeToMs('2026-12-15', '08:20', NY);
@@ -167,10 +167,11 @@ describe('engine', () => {
 
     engine.stop();
   });
-  for (const quote of [3708, 3750]) {
+  for (const quote of [3708, 3750, 3707]) {
   it(`validates current entry quote ${quote}`, async () => {
-    const cfg = loadConfig('.nonexistent-env', { DXY_FILTER: 'false' });
-    cfg.risk.maxConsecutiveLosses = 2;
+    const cfg = loadConfig('.nonexistent-env', { DXY_FILTER: 'false', ACCOUNT_BALANCE: '2000' });
+    // A $7 minimum-lot risk exceeds the $5 budget on the smaller account.
+    if (quote === 3707) cfg.risk.accountBalance = 1000;
 
     // Build 100+ trending M5 warm-up bars ending at 08:20 NY on 2026-12-15 (non-news day)
     const orStart = zonedTimeToMs('2026-12-15', '08:20', NY);

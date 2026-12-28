@@ -196,6 +196,10 @@ export function createEngine(
     try {
       if (!Number.isFinite(tick.time) || !Number.isFinite(tick.price) || tick.price <= 0) return;
       if (lastTick && tick.time < lastTick.time) return;
+      if (feed.hasRealSpread) {
+        if (!Number.isFinite(tick.bid) || !Number.isFinite(tick.ask) || tick.bid <= 0 || tick.ask < tick.bid) return;
+        tick = { ...tick, spread: Math.round((tick.ask - tick.bid) * 1e6) / 1e6 };
+      }
       lastTick = tick;
       if (!connected) setConnected(true);
 
@@ -203,10 +207,11 @@ export function createEngine(
       paper.onTick(tick.price, tick.time);
       for (const sig of bus.history()) {
         if (sig.status !== 'OPEN' && sig.status !== 'TP1') continue;
-        const updated = trackSignalOnTick(sig, tick.price, tick.time, cfg.risk);
+        const exitPrice = feed.hasRealSpread ? (sig.side === 'BUY' ? tick.bid : tick.ask) : tick.price;
+        const updated = trackSignalOnTick(sig, exitPrice, tick.time, cfg.risk);
         if (updated) {
           bus.replace(updated);
-          paper.onSignalUpdate(updated, tick.price);
+          paper.onSignalUpdate(updated, exitPrice);
           if (
             updated.status === 'TP2' ||
             updated.status === 'SL' ||
@@ -292,7 +297,7 @@ export function createEngine(
                 : 0;
             if (Math.abs(cand.tp2 - cand.entry) / sizing.slDistance < cfg.strategy.minRR) continue;
             const warnings = [...ctx.guard.warnings];
-            if (sizing.overRisk) warnings.push('Min lot exceeds target risk');
+            if (sizing.overRisk) continue;
 
             const timeMachine = runTimeMachine(m5, {
               side: cand.side,

@@ -5,6 +5,33 @@ import { positionSize } from './risk.ts';
 const r2 = (x: number): number => Math.round(x * 100) / 100;
 const r3 = (x: number): number => Math.round(x * 1000) / 1000;
 
+export function checkStructureEntry(
+  setup: CandleSignalItem, entry: number, balance: number, risk: RiskConfig,
+  spread = 0.25, minRR = 1.5,
+) {
+  const direction = setup.side === 'BUY' ? 1 : -1;
+  const distance = direction * (entry - setup.stopLoss);
+  const first = direction * (setup.tp1 - entry);
+  const final = direction * (setup.tp2 - entry);
+  const budget = balance * risk.riskPct / 100;
+  const reject = (reason: string) => ({ allowed: false as const, reason });
+  if (![entry, distance, first, final, spread, budget].every(Number.isFinite) ||
+      entry <= 0 || distance <= 0 || first <= 0 || final <= first || spread < 0) {
+    return reject('Quote outside the entry range');
+  }
+  if (direction * (setup.entry - entry) >= setup.slDistance * 0.85) {
+    return reject('Quote too close to the original stop');
+  }
+  const netRR = (final - spread) / (distance + spread);
+  if (netRR < minRR) return reject(`After costs, TP2 offers ${netRR.toFixed(2)}R. Minimum ${minRR}R`);
+  // Include the round-trip cost in the loss budget while preserving the chart stop.
+  const sizing = positionSize(entry, setup.stopLoss - direction * spread, budget, risk);
+  if (sizing.overRisk || sizing.lots * risk.contractSize * (distance + spread) > budget + 1e-8) {
+    return reject('Minimum lot exceeds the risk budget including spread');
+  }
+  return { allowed: true as const, sizing, netRR, entry, spread };
+}
+
 export interface StructurePaperPosition {
   id: string;
   label: string;
@@ -56,7 +83,7 @@ export interface StructurePaperSnapshot {
 }
 
 export interface StructurePaperTracker {
-  onLiveSetup(setup: CandleSignalItem | null, now: number, price?: number): void;
+  onLiveSetup(setup: CandleSignalItem | null, now: number, price?: number, cost?: number, riskPct?: number): void;
   onTick(price: number, now: number): void;
   snapshot(now?: number): StructurePaperSnapshot;
   reset(startBalance?: number, now?: number): StructurePaperSnapshot;
@@ -84,6 +111,7 @@ export function createStructurePaperTracker(opts: {
   startBalance?: number;
   risk: RiskConfig;
   defaultSpreadUsd?: number;
+  minRR?: number;
   now?: () => number;
 }): StructurePaperTracker {
   const nowFn = opts.now ?? (() => Date.now());
@@ -160,7 +188,7 @@ export function createStructurePaperTracker(opts: {
   };
 
   return {
-    onLiveSetup(setup: CandleSignalItem | null, now: number, price?: number): void {
+    onLiveSetup(setup: CandleSignalItem | null, now: number, price?: number, cost = spread, riskPct = opts.risk.riskPct): void {
       ensureSameDay(now);
       if (!setup) return;
       // Only accept brand-new live OPEN signals whose candle closed AFTER startedAt (never backfill past history)
@@ -175,17 +203,11 @@ export function createStructurePaperTracker(opts: {
       if (balance <= 0.1) return;
 
       const entry = price ?? setup.entry;
-      const distance = Math.abs(entry - setup.stopLoss);
-      const validGeometry = setup.side === 'BUY'
-        ? setup.stopLoss < entry && entry < setup.tp1 && setup.tp1 < setup.tp2
-        : setup.stopLoss > entry && entry > setup.tp1 && setup.tp1 > setup.tp2;
-      if (!Number.isFinite(entry) || !validGeometry || distance <= 0) return;
-      if (Math.abs(setup.tp2 - entry) / distance < 1.5) return;
-      const riskUsd = r2(balance * opts.risk.riskPct / 100);
-      const sizing = positionSize(entry, setup.stopLoss, riskUsd, opts.risk);
-      if (sizing.overRisk) return;
+      const decision = checkStructureEntry(setup, entry, balance, { ...opts.risk, riskPct }, cost, opts.minRR);
+      if (!decision.allowed) return;
+      const sizing = decision.sizing;
       seenIds.add(setup.id);
-      const spreadCostUsd = r2(spread * sizing.lots * cs);
+      const spreadCostUsd = r2(cost * sizing.lots * cs);
 
       balance = r2(balance - spreadCostUsd);
       openPosition = {

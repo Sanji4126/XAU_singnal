@@ -6,7 +6,7 @@ import type { StructureSignalItem } from './structureSignals.ts';
 import { parseYahooChart } from './feed/yahoo.ts';
 
 /** Forward replay: each decision sees closed bars plus only the next opening quote. */
-export function auditCandleSignals(candles: Candle[], costUsd = 0.3) {
+export function auditCandleSignals(candles: Candle[], costUsd = 0.3, confirmSweeps = false) {
   if (!Number.isFinite(costUsd) || costUsd < 0) throw new Error('Cost must be finite and nonnegative');
   const results: Array<{ id: string; trigger: string; resultR: number; exitTime: number }> = [];
   let active: { signal: StructureSignalItem; entry: number; risk: number; partial: boolean } | null = null;
@@ -19,7 +19,7 @@ export function auditCandleSignals(candles: Candle[], costUsd = 0.3) {
     if (!active) {
       const opening = { ...bar, high: bar.open, low: bar.open, close: bar.open, volume: 1 };
       const history = [...candles.slice(Math.max(0, i - 199), i), opening];
-      const analysis = analyzeCandleSignals(history, { timeframe: '5m', spotPrice: bar.open });
+      const analysis = analyzeCandleSignals(history, { timeframe: '5m', spotPrice: bar.open, confirmSweeps });
       const signal = analysis.activeSetup;
       if (signal && signal.time === candles[i - 1].time && signal.outcome === 'OPEN') {
         const entry = bar.open;
@@ -74,5 +74,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!path) throw new Error('Usage: node src/candleAudit.ts <candles.json> [round-trip-cost-usd]');
   const input = JSON.parse(readFileSync(path, 'utf8'));
   const candles = Array.isArray(input) ? input : parseYahooChart(input).candles;
-  console.log(JSON.stringify(auditCandleSignals(candles, Number(process.argv[3] ?? 0.3)), null, 2));
+  console.log(JSON.stringify(auditCandleSignals(candles, Number(process.argv[3] ?? 0.3), process.argv.includes('--confirm-sweeps')), null, 2));
 }

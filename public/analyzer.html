@@ -474,33 +474,27 @@ function renderSignal(){
   if(!analysis){box.innerHTML='<div class="sub">Loading…</div>';return}
   var setup=getDisplayedSetup();
   var isPreview=!!(selectedSigId&&setup&&(!analysis.activeSetup||setup.id!==analysis.activeSetup.id));
+  var check=!isPreview&&analysis.entryCheck;
   var action=setup?setup.side:analysis.action;
   var conf=setup?setup.confidence:analysis.confidence;
-  var title=setup?((setup.side==='BUY'?'🟢 BUY ':'🔴 SELL ')+symbol):'⏳ WAIT / NEUTRAL';
+  var title=isPreview?'Signal history':setup&&setup.outcome==='TP1'?'Tracking TP1':setup?((setup.side==='BUY'?'🟢 BUY ':'🔴 SELL ')+symbol):'⏳ WAIT / NEUTRAL';
   var sub=setup?(setup.label+(isPreview?' (Previewed from history)':'')):analysis.headline;
   var reasons=setup?setup.reasons:analysis.reasons;
 
   var html='<div class="call-head '+esc(action)+'"><div><div class="call-side">'+esc(title)+'</div><div class="sub">'+esc(sub)+'</div></div>'+
-    '<span class="conf-pill">'+conf+'% Conf</span></div>';
+    '<span class="conf-pill">'+conf+'/100 score</span></div>';
 
   // Automatic Late-Entry Guard (compares Live Price vs Entry so beginner never chases!)
   if(setup&&analysis.price!==null){
     var liveP=analysis.price;
     var towardTp=setup.side==='BUY'?(liveP-setup.entry):(setup.entry-liveP); // positive = ran toward profit, negative = better pullback
-    var ageMin=Math.max(0,Math.round((Date.now()-setup.time)/60000));
-    var gCls='GOOD',gLbl='🟢 GOOD TO ENTER (1 Trade Active)',gHint='Live '+fmt(liveP)+' vs Entry '+fmt(setup.entry);
-    if(isPreview||(setup.outcome&&setup.outcome!=='OPEN'&&setup.outcome!=='TP1')){
-      gCls='LATE';gLbl='🛑 COMPLETED HISTORY — DO NOT ENTER';gHint='Result: '+(setup.outcome||'CLOSED');
+    var gCls='GOOD',gLbl='Entry checks passed',gHint='Quote '+fmt(liveP)+' ? Signal '+fmt(setup.entry);
+    if(isPreview){
+      gCls='LATE';gLbl='Historical signal';gHint='Tracking status '+(setup.outcome||'CLOSED');
     }else if(setup.outcome==='TP1'){
-      gCls='BETTER';gLbl='✅ TP1 HIT — MOVE SL TO ENTRY';gHint='Locked until TP2 or Breakeven (no new signal spam)';
-    }else if(towardTp>=2.5||towardTp>=setup.slDistance*0.55){
-      gCls='LATE';gLbl='🔴 TOO LATE — DO NOT CHASE';gHint='Already ran +$'+towardTp.toFixed(2)+' past entry';
-    }else if(towardTp<=-setup.slDistance*0.85){
-      gCls='LATE';gLbl='🔴 NEAR SL — SKIP';gHint='Price moved $'+Math.abs(towardTp).toFixed(2)+' against entry';
-    }else if(towardTp<=-1.0){
-      gCls='BETTER';gLbl='🟡 BETTER PRICE AVAILABLE';gHint='Live '+fmt(liveP)+' ($'+Math.abs(towardTp).toFixed(2)+' better than entry)';
-    }else if(ageMin>30){
-      gCls='LATE';gLbl='⏳ TRADE IN PROGRESS ('+ageMin+'m)';gHint='Bot locked on this trade until TP2 / SL';
+      gCls='BETTER';gLbl='TP1 reached';gHint='Tracking the remaining position';
+    }else if(!check){
+      gCls='LATE';gLbl='Waiting for entry checks';gHint='Refresh the analysis';
     }
     html+='<div class="entry-guard '+gCls+'"><span>'+gLbl+'</span><span>'+esc(gHint)+'</span></div>';
 
@@ -520,18 +514,21 @@ function renderSignal(){
   html+='<div class="why-box"><b>Why the candles say '+esc(action)+' here:</b><ul>'+
     reasons.map(function(r){return '<li>'+esc(r)+'</li>'}).join('')+'</ul></div>';
 
-  if(setup){
-    var sz=calcLotsFor(setup.slDistance);
-    var slPts=Math.round(setup.slDistance/(riskCfg.pointSize||0.01));
-    var copyAll=setup.side+' '+symbol+' | Lots '+sz.lots.toFixed(2)+' | Entry '+setup.entry.toFixed(2)+' | SL '+setup.stopLoss.toFixed(2)+' | TP1 '+setup.tp1.toFixed(2)+' | TP2 '+setup.tp2.toFixed(2);
+  if(setup&&check){
+    var sz=check.sizing;
+    var quote=check.entry;
+    var slPts=Math.round(Math.abs(quote-setup.stopLoss)/(riskCfg.pointSize||0.01));
+    var copyAll=setup.side+' '+symbol+' | Lots '+sz.lots.toFixed(2)+' | Entry '+quote.toFixed(2)+' | SL '+setup.stopLoss.toFixed(2)+' | TP1 '+setup.tp1.toFixed(2)+' | TP2 '+setup.tp2.toFixed(2);
     html+='<div class="rows">'+
-      '<button type="button" class="crow lots" data-copy="'+sz.lots.toFixed(2)+'" data-label="Lots"><div class="crow-l"><span class="crow-name">1. Volume (Lots)</span><span class="crow-hint">Risks $'+sz.riskUsd.toFixed(2)+' ('+sz.rPct+'%)</span></div><div class="crow-r"><span class="crow-val">'+sz.lots.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
-      '<button type="button" class="crow" data-copy="'+setup.entry.toFixed(2)+'" data-label="Entry"><div class="crow-l"><span class="crow-name">2. Entry Price</span><span class="crow-hint">Verify live MT5 quote</span></div><div class="crow-r"><span class="crow-val">'+setup.entry.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
-      '<button type="button" class="crow sl" data-copy="'+setup.stopLoss.toFixed(2)+'" data-label="Stop Loss"><div class="crow-l"><span class="crow-name">3. Stop Loss (SL)</span><span class="crow-hint">'+slPts+' pts ($'+setup.slDistance.toFixed(2)+')</span></div><div class="crow-r"><span class="crow-val">'+setup.stopLoss.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
-      '<button type="button" class="crow tp" data-copy="'+setup.tp1.toFixed(2)+'" data-label="TP1"><div class="crow-l"><span class="crow-name">4. Take Profit 1 (1.0R)</span><span class="crow-hint">Close 50%, move SL to Entry</span></div><div class="crow-r"><span class="crow-val">'+setup.tp1.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
-      '<button type="button" class="crow tp" data-copy="'+setup.tp2.toFixed(2)+'" data-label="TP2"><div class="crow-l"><span class="crow-name">5. Take Profit 2 (1.8R)</span><span class="crow-hint">Final target</span></div><div class="crow-r"><span class="crow-val">'+setup.tp2.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
+      '<button type="button" class="crow lots" data-copy="'+sz.lots.toFixed(2)+'" data-label="Lots"><div class="crow-l"><span class="crow-name">1. Volume (Lots)</span><span class="crow-hint">Risks $'+sz.riskUsd.toFixed(2)+' including estimated costs</span></div><div class="crow-r"><span class="crow-val">'+sz.lots.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
+      '<button type="button" class="crow" data-copy="'+quote.toFixed(2)+'" data-label="Entry"><div class="crow-l"><span class="crow-name">2. Entry Price</span><span class="crow-hint">Verify live MT5 quote</span></div><div class="crow-r"><span class="crow-val">'+quote.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
+      '<button type="button" class="crow sl" data-copy="'+setup.stopLoss.toFixed(2)+'" data-label="Stop Loss"><div class="crow-l"><span class="crow-name">3. Stop Loss (SL)</span><span class="crow-hint">'+slPts+' pts ($'+Math.abs(quote-setup.stopLoss).toFixed(2)+')</span></div><div class="crow-r"><span class="crow-val">'+setup.stopLoss.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
+      '<button type="button" class="crow tp" data-copy="'+setup.tp1.toFixed(2)+'" data-label="TP1"><div class="crow-l"><span class="crow-name">4. Take Profit 1</span><span class="crow-hint">Close 50%, move SL to Entry</span></div><div class="crow-r"><span class="crow-val">'+setup.tp1.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
+      '<button type="button" class="crow tp" data-copy="'+setup.tp2.toFixed(2)+'" data-label="TP2"><div class="crow-l"><span class="crow-name">5. Take Profit 2</span><span class="crow-hint">Final target</span></div><div class="crow-r"><span class="crow-val">'+setup.tp2.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
     '</div>'+
     '<button type="button" class="copy-all" data-copy="'+esc(copyAll)+'" data-label="Structure Setup">📋 Copy All Numbers</button>';
+  }else if(setup){
+    html+='<div class="why-box">Original entry '+fmt(setup.entry)+' ? SL '+fmt(setup.stopLoss)+' ? TP1 '+fmt(setup.tp1)+' ? TP2 '+fmt(setup.tp2)+'</div>';
     if(isPreview)html+='<button type="button" class="btn" id="backLiveSig" style="width:100%;margin-top:8px">↩ Back to Live Current Analysis</button>';
   }
   box.innerHTML=html;
@@ -809,11 +806,15 @@ cv.addEventListener('wheel',function(e){e.preventDefault();barCount=Math.max(18,
 window.addEventListener('resize',redraw);
 
 /* Fetch Live Analysis */
+var requestId=0;
 function fetchAnalysis(resetSel){
+  var current=++requestId;
+  if(resetSel){analysis=null;renderSignal()}
   if(resetSel)selectedSigId=null;
-  fetch('/api/structure-signal?tf='+encodeURIComponent(viewTf))
+  fetch('/api/structure-signal?tf='+encodeURIComponent(viewTf),{signal:AbortSignal.timeout(5500)})
     .then(function(r){return r.json()})
     .then(function(d){
+      if(current!==requestId)return;
       symbol=d.symbol||symbol;
       if(d.risk)riskCfg=d.risk;
       candles=d.candles||[];
@@ -824,7 +825,11 @@ function fetchAnalysis(resetSel){
       if(setup&&!selectedSigId){$('cSl').value=setup.slDistance.toFixed(1);updateCalc()}
       renderTop();renderSignal();renderPaper();renderLearning();renderRecent();redraw();
     })
-    .catch(function(){$('livePill').className='pill bad';$('liveTxt').textContent='Offline'});
+    .catch(function(){
+      if(current!==requestId)return;
+      analysis=null;
+      $('signalBody').textContent='Quote unavailable. Waiting for the next update.';
+      $('livePill').className='pill bad';$('liveTxt').textContent='Offline'});
 }
 
 document.querySelectorAll('.tf-btn').forEach(function(b){

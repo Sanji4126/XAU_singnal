@@ -278,6 +278,7 @@ export function analyzeCandleSignals(
   opts: {
     timeframe?: '5m' | '15m' | '1h';
     spotPrice?: number | null;
+    confirmSweeps?: boolean;
     h1Trend?: 'UP' | 'DOWN' | 'FLAT' | null;
     m15Trend?: 'UP' | 'DOWN' | 'FLAT' | null;
   } = {},
@@ -356,9 +357,12 @@ export function analyzeCandleSignals(
   let latestRejection: string[] = [];
   const scanStart = Math.max(8, closedEnd - 180);
   let lockedUntilIdx = -1;
+  let pendingSweep: StructureSignalItem | null = null;
 
   for (let i = scanStart; i < closedEnd; i++) {
     if (i <= lockedUntilIdx) continue; // strict one-by-one lock: wait until previous trade finishes!
+    const pending = pendingSweep;
+    pendingSweep = null;
     const c = candles[i]!;
     const prev = candles[i - 1]!;
     const barCloseTime = c.time + tfMs;
@@ -663,12 +667,40 @@ export function analyzeCandleSignals(
       }
     }
 
+    // A sweep is a watch condition until the next close confirms follow-through.
+    let confirmedSweep = false;
+    if (pending && c.time === pending.time + tfMs) {
+      const buy = pending.side === 'BUY';
+      const held = buy ? c.low > prev.low : c.high < prev.high;
+      const followed = buy ? c.close > prev.high : c.close < prev.low;
+      if (held && followed) {
+        const confirmed = makePlan(c.time, pending.side, 'LIQUIDITY_SWEEP', 'Confirmed sweep',
+          c.close, pending.stopLoss, locAtr, pending.confidence,
+          [...pending.reasons, 'Next candle held the sweep extreme and closed beyond the reversal candle']);
+        if (confirmed) {
+          confirmedSweep = true;
+          found = confirmed;
+          foundTrigger = 'LIQUIDITY_SWEEP';
+        }
+      } else if (i === lastIdx) {
+        latestRejection = ['Sweep expired without a confirming close'];
+      }
+    }
+
     if (found) {
       const priorAtr = atrArr[i - 1];
       const quality = assessCandleQuality(candles, i, found.side, priorAtr,
         foundTrigger === 'FVG_RETEST' || foundTrigger === 'ENGULFING_BOS', tfMs);
       if (!quality.allowed) {
         if (i === lastIdx) latestRejection = quality.reasons;
+        continue;
+      }
+      if (opts.confirmSweeps && foundTrigger === 'LIQUIDITY_SWEEP' && !confirmedSweep) {
+        pendingSweep = found;
+        const level = found.side === 'BUY' ? c.high : c.low;
+        if (i === lastIdx) latestRejection = [
+          `Watching ${found.side} sweep. Next candle must close ${found.side === 'BUY' ? 'above' : 'below'} ${level.toFixed(2)} and hold the sweep extreme.`,
+        ];
         continue;
       }
       found.reasons.push(`Candle close strength ${(quality.closeLocation * 100).toFixed(0)}%, range ${quality.rangeAtr.toFixed(2)} times prior ATR`);

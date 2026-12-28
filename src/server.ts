@@ -7,8 +7,10 @@ import { fileURLToPath } from 'node:url';
 import type { AppConfig, SseEventName, Tick } from './types.ts';
 import type { Engine } from './engine.ts';
 import { answerCopilotQuestion } from './assistant.ts';
+import { timeframeMs } from './candles.ts';
+import type { StructureAnalysis } from './structureSignals.ts';
 import { analyzeCandleSignals } from './structureSignals.ts';
-import { createStructurePaperTracker } from './structurePaper.ts';
+import { checkStructureEntry, createStructurePaperTracker } from './structurePaper.ts';
 
 const MAX_SSE_BUFFER_BYTES = 1024 * 1024; // 1 MB backpressure limit
 const TICK_MIN_INTERVAL_MS = 500; // <= 2 ticks/s per SSE client
@@ -31,8 +33,40 @@ export function createServer(
   const structurePaper = createStructurePaperTracker({
     startBalance: Number(process.env.PAPER_START_BALANCE) > 0 ? Number(process.env.PAPER_START_BALANCE) : 20,
     risk: cfg.risk,
+    minRR: cfg.strategy.minRR,
   });
   let keepalive: ReturnType<typeof setInterval> | null = null;
+
+  function liveAnalysis(analysis: StructureAnalysis, state: ReturnType<Engine['getState']>) {
+    const setup = analysis.activeSetup;
+    if (!setup || setup.outcome === 'TP1') return analysis;
+    const tick = state.lastTick;
+    const now = Date.now();
+    const interval = timeframeMs(analysis.timeframe);
+    const age = now - setup.time - interval;
+    const guard = state.context.guard;
+    const wait = (reason: string): StructureAnalysis => ({
+      ...analysis, action: 'WAIT', strength: 'WEAK', confidence: 0, activeSetup: null,
+      headline: 'No fresh entry', reasons: [reason, ...guard.warnings],
+    });
+    if (!guard.allowed) return wait(guard.reasons.join(' ? '));
+    if (!state.connected || !tick || now - tick.time > 60000 || tick.time > now + 5000) {
+      return wait('Waiting for a fresh market quote');
+    }
+    if (age < 0 || age >= interval || tick.time < setup.time + interval) {
+      return wait('Entry window closed. Previous signal is available in history.');
+    }
+    const verdict = setup.side === 'BUY' ? state.context.dxyVerdictLong : state.context.dxyVerdictShort;
+    if (verdict === 'VETO') return wait('Dollar index filter opposes this direction');
+    const spread = state.hasRealSpread ? tick.ask - tick.bid : 0.25;
+    const risk = { ...cfg.risk, riskPct: guard.daily.riskPctNow };
+    const decision = checkStructureEntry(setup, tick.price, risk.accountBalance, risk, spread, cfg.strategy.minRR);
+    if (!decision.allowed) return wait(decision.reason);
+    return { ...analysis, entryCheck: decision, activeSetup: { ...setup, reasons: [
+      `Current quote ${tick.price.toFixed(2)} ? TP2 ${decision.netRR.toFixed(2)}R after ${state.hasRealSpread ? 'quoted' : 'assumed'} spread of $${spread.toFixed(2)}`,
+      ...setup.reasons, ...guard.warnings,
+    ] } };
+  }
 
   function dropClient(client: SseClient): void {
     clients.delete(client);
@@ -211,15 +245,9 @@ export function createServer(
         h1Trend: st.context.indicators?.h1Trend ?? null,
         m15Trend: st.context.indicators?.m15Trend ?? null,
       });
-      if (
-        tf === '5m' &&
-        st.context.guard.allowed
-      ) {
-        structurePaper.onLiveSetup(analysis.activeSetup, Date.now(), st.lastTick?.price);
-      }
       json(
         res,
-        { symbol: st.symbol, risk: st.risk, candles: chart.candles, analysis, structurePaper: structurePaper.snapshot() },
+        { symbol: st.symbol, risk: st.risk, candles: chart.candles, analysis: liveAnalysis(analysis, st), structurePaper: structurePaper.snapshot() },
         200,
         headOnly,
         gz,
@@ -247,9 +275,7 @@ export function createServer(
           engine.onCandle((candle, closed) => {
             if (closed) {
               const st = engine.getState();
-              if (
-                st.context.guard.allowed
-              ) {
+              if (st.context.guard.allowed) {
                 const chart = engine.getChartData ? engine.getChartData('5m') : { candles: st.candles };
                 const analysis = analyzeCandleSignals(chart.candles, {
                   timeframe: '5m',
@@ -257,7 +283,9 @@ export function createServer(
                   h1Trend: st.context.indicators?.h1Trend ?? null,
                   m15Trend: st.context.indicators?.m15Trend ?? null,
                 });
-                structurePaper.onLiveSetup(analysis.activeSetup, Date.now(), st.lastTick?.price);
+                const live = liveAnalysis(analysis, st);
+                structurePaper.onLiveSetup(live.activeSetup, Date.now(), st.lastTick?.price,
+                  st.hasRealSpread ? st.lastTick?.spread ?? undefined : undefined, st.context.guard.daily.riskPctNow);
               }
             }
             broadcast('candle', { candle, closed });
