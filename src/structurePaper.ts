@@ -56,7 +56,7 @@ export interface StructurePaperSnapshot {
 }
 
 export interface StructurePaperTracker {
-  onLiveSetup(setup: CandleSignalItem | null, now: number): void;
+  onLiveSetup(setup: CandleSignalItem | null, now: number, price?: number): void;
   onTick(price: number, now: number): void;
   snapshot(now?: number): StructurePaperSnapshot;
   reset(startBalance?: number, now?: number): StructurePaperSnapshot;
@@ -90,7 +90,7 @@ export function createStructurePaperTracker(opts: {
   const defaultStart = r2(opts.startBalance ?? 20);
   const cs = opts.risk.contractSize > 0 ? opts.risk.contractSize : 1;
   const spread = opts.defaultSpreadUsd ?? 0.25;
-  const tp1Frac = 0.5;
+  const tp1Frac = opts.risk.tp1ClosePct / 100;
 
   let dayKey = localDayKeyGmt7(nowFn());
   let startBalance = defaultStart;
@@ -160,11 +160,12 @@ export function createStructurePaperTracker(opts: {
   };
 
   return {
-    onLiveSetup(setup: CandleSignalItem | null, now: number): void {
+    onLiveSetup(setup: CandleSignalItem | null, now: number, price?: number): void {
       ensureSameDay(now);
       if (!setup) return;
       // Only accept brand-new live OPEN signals whose candle closed AFTER startedAt (never backfill past history)
       if (setup.outcome !== 'OPEN') return;
+      if (setup.time > now || now - setup.time > 10 * 60_000) return;
       if (setup.time < startedAt - 5 * 60_000) {
         seenIds.add(setup.id);
         return;
@@ -173,9 +174,17 @@ export function createStructurePaperTracker(opts: {
       if (openPosition) return; // strict 1 live trade at a time
       if (balance <= 0.1) return;
 
+      const entry = price ?? setup.entry;
+      const distance = Math.abs(entry - setup.stopLoss);
+      const validGeometry = setup.side === 'BUY'
+        ? setup.stopLoss < entry && entry < setup.tp1 && setup.tp1 < setup.tp2
+        : setup.stopLoss > entry && entry > setup.tp1 && setup.tp1 > setup.tp2;
+      if (!Number.isFinite(entry) || !validGeometry || distance <= 0) return;
+      if (Math.abs(setup.tp2 - entry) / distance < 1.5) return;
+      const riskUsd = r2(balance * opts.risk.riskPct / 100);
+      const sizing = positionSize(entry, setup.stopLoss, riskUsd, opts.risk);
+      if (sizing.overRisk) return;
       seenIds.add(setup.id);
-      const riskUsd = r2(balance * 0.01); // 1% risk per trade
-      const sizing = positionSize(setup.entry, setup.stopLoss, riskUsd, opts.risk);
       const spreadCostUsd = r2(spread * sizing.lots * cs);
 
       balance = r2(balance - spreadCostUsd);
@@ -184,7 +193,7 @@ export function createStructurePaperTracker(opts: {
         label: setup.label,
         side: setup.side,
         openedAt: now,
-        entry: setup.entry,
+        entry,
         stopLoss: setup.stopLoss,
         tp1: setup.tp1,
         tp2: setup.tp2,
@@ -193,8 +202,8 @@ export function createStructurePaperTracker(opts: {
         spreadCostUsd,
         tp1Hit: false,
         realizedPnlUsd: r2(-spreadCostUsd),
-        floatingPnlUsd: r2(-spreadCostUsd),
-        lastPrice: setup.entry,
+        floatingPnlUsd: 0,
+        lastPrice: entry,
       };
     },
 
@@ -215,8 +224,8 @@ export function createStructurePaperTracker(opts: {
         const totalPnl = r2(pos.realizedPnlUsd + legPnl);
         balance = r2(balance + legPnl);
         const status: 'BE' | 'SL' = pos.tp1Hit ? 'BE' : 'SL';
-        if (status === 'BE') wins += 1;
-        else losses += 1;
+        if (totalPnl > 0) wins += 1;
+        else if (totalPnl < 0) losses += 1;
         todayTrades.unshift({
           id: pos.id,
           label: pos.label,
@@ -245,7 +254,8 @@ export function createStructurePaperTracker(opts: {
         }
         const totalPnl = r2(pos.realizedPnlUsd + legPnl);
         balance = r2(balance + legPnl);
-        wins += 1;
+        if (totalPnl > 0) wins += 1;
+        else if (totalPnl < 0) losses += 1;
         todayTrades.unshift({
           id: pos.id,
           label: pos.label,

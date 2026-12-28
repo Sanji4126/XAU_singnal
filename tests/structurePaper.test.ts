@@ -71,4 +71,24 @@ describe('structurePaper (live forward-only 1-day $20 tracker)', () => {
     assert.equal(snap2.losses, 0);
     assert.equal(snap2.todayTrades.length, 0);
   });
+  it('uses the current entry and charges spread once in opening equity', () => {
+    const now = Date.parse('2026-12-21T03:00:00Z');
+    const tracker = createStructurePaperTracker({ startBalance: 20, risk: RISK, now: () => now });
+    tracker.onLiveSetup(makeSetup({ time: now }), now, 3650.1);
+    const state = tracker.snapshot(now);
+    assert.equal(state.openPosition?.entry, 3650.1);
+    assert.equal(state.equity, state.balance);
+  });
+  it('rejects stale entries, chased targets and unaffordable minimum lots', () => {
+    const now = Date.parse('2026-12-21T03:00:00Z');
+    const tracker = createStructurePaperTracker({ risk: RISK, now: () => now });
+    tracker.onLiveSetup(makeSetup({ time: now }), now, 3655);
+    assert.equal(tracker.snapshot(now).openPosition, null);
+    tracker.onLiveSetup(makeSetup({ time: now }), now + 900000, 3650);
+    assert.equal(tracker.snapshot(now).openPosition, null);
+    const small = createStructurePaperTracker({ startBalance: 1, risk: RISK, now: () => now });
+    small.onLiveSetup(makeSetup({ time: now }), now, 3650);
+    assert.equal(small.snapshot(now).openPosition, null);
+  });
+
 });

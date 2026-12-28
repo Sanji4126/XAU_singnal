@@ -122,3 +122,10 @@ Structure signals now use timestamped closed 15-minute and hourly candles for tr
 Candle-quality checks use prior-bar ATR, directional close location, ten-bar price efficiency and candle continuity. Continuation entries require efficiency of at least 0.2. Trigger range must be 0.3 to 2.6 times prior ATR, with a directional close location of at least 0.55. These are provisional heuristic thresholds, not calibrated win probabilities. Accepted signals explain their quality measurements. Rejected latest candidates can explain WAIT decisions.
 
 The upgrade runs locally in the existing TypeScript analyzer. It does not call a GPT model at runtime. Tests verify behavior and historical snapshot isolation. Profitability and broker execution performance still require forward evaluation. ATR background is available at https://www.fidelity.com/learning-center/trading-investing/technical-analysis/technical-indicator-guide/atr.
+
+
+### Forward candle replay
+
+Run `node src/candleAudit.ts tests/fixtures/yahoo-gc-5m.json 0.3` to evaluate sequential decisions with next-bar opening entries, 50% TP1 exits, adverse OHLC ordering and a round-trip price cost of $0.30 per ounce. The input can also be an oldest-first Candle JSON array. Results include closed and unresolved counts, returns in initial-risk units and closed-trade drawdown. Open-position floating losses are excluded from that drawdown. This replay does not model news calendars or actual broker fills.
+
+The bundled 944-bar futures fixture produced 19 closed trades, 11 wins, 8 losses and -1.16R under those assumptions, with one unresolved position. This is a diagnostic sample, not evidence of live profitability. The live structure paper tracker now validates current entry prices, stale signals, affordable lot sizes and configured risk percentage. Opening spread is charged once, and server entry paths respect the full engine guard result.

@@ -213,11 +213,9 @@ export function createServer(
       });
       if (
         tf === '5m' &&
-        !st.context.guard.news.locked &&
-        !st.context.guard.rollover &&
-        !st.context.guard.weekend
+        st.context.guard.allowed
       ) {
-        structurePaper.onLiveSetup(analysis.activeSetup, Date.now());
+        structurePaper.onLiveSetup(analysis.activeSetup, Date.now(), st.lastTick?.price);
       }
       json(
         res,
@@ -250,9 +248,7 @@ export function createServer(
             if (closed) {
               const st = engine.getState();
               if (
-                !st.context.guard.news.locked &&
-                !st.context.guard.rollover &&
-                !st.context.guard.weekend
+                st.context.guard.allowed
               ) {
                 const chart = engine.getChartData ? engine.getChartData('5m') : { candles: st.candles };
                 const analysis = analyzeCandleSignals(chart.candles, {
@@ -261,7 +257,7 @@ export function createServer(
                   h1Trend: st.context.indicators?.h1Trend ?? null,
                   m15Trend: st.context.indicators?.m15Trend ?? null,
                 });
-                structurePaper.onLiveSetup(analysis.activeSetup, Date.now());
+                structurePaper.onLiveSetup(analysis.activeSetup, Date.now(), st.lastTick?.price);
               }
             }
             broadcast('candle', { candle, closed });
