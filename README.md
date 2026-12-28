@@ -113,3 +113,12 @@ The learner uses the latest 50 completed historical replay trades in closure ord
 These thresholds are provisional engineering choices. Learning is reconstructed from chart history, not persisted broker fills. Confidence is a heuristic score. Future profitability requires chronological held-out evaluation with execution costs.
 
 Research references include https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html and https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf. These inform validation practice, not the numerical thresholds.
+
+
+### Candle analysis upgrade
+
+Structure signals now use timestamped closed 15-minute and hourly candles for trend alignment. Current external trend snapshots remain display context. The planner rejects structural stops beyond its volatility limit instead of moving them inside the invalidation level. Opposing order blocks require at least one initial risk distance of clearance.
+
+Candle-quality checks use prior-bar ATR, directional close location, ten-bar price efficiency and candle continuity. Continuation entries require efficiency of at least 0.2. Trigger range must be 0.3 to 2.6 times prior ATR, with a directional close location of at least 0.55. These are provisional heuristic thresholds, not calibrated win probabilities. Accepted signals explain their quality measurements. Rejected latest candidates can explain WAIT decisions.
+
+The upgrade runs locally in the existing TypeScript analyzer. It does not call a GPT model at runtime. Tests verify behavior and historical snapshot isolation. Profitability and broker execution performance still require forward evaluation. ATR background is available at https://www.fidelity.com/learning-center/trading-investing/technical-analysis/technical-indicator-guide/atr.

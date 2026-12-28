@@ -54,3 +54,10 @@ test('analyzeCandleSignals preserves historical completed trades without retroac
   assert.ok(match, `historical signal ${target.id} (${target.outcome}) must not be retroactively erased`);
   assert.equal(match.outcome, target.outcome);
 });
+
+
+test('external current trend snapshots cannot repaint historical entries', () => {
+  const up = analyzeCandleSignals(realM5, { timeframe: '5m', h1Trend: 'UP', m15Trend: 'UP' });
+  const down = analyzeCandleSignals(realM5, { timeframe: '5m', h1Trend: 'DOWN', m15Trend: 'DOWN' });
+  assert.deepEqual(up.recentSignals, down.recentSignals);
+});

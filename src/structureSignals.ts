@@ -1,9 +1,10 @@
 import type { Candle, MarketStructure, Side } from './types.ts';
-import { timeframeMs } from './candles.ts';
+import { aggregateCandles, timeframeMs } from './candles.ts';
 import { atr, ema, rsi } from './indicators.ts';
 import { isRollover, isWeekendClosed } from './time.ts';
 import { analyzeStructure } from './structure.ts';
 import { buildLearningProfile } from './learner.ts';
+import { assessCandleQuality } from './candleQuality.ts';
 import type { LearningProfile } from './learner.ts';
 
 export type StructureTrigger =
@@ -79,11 +80,12 @@ function makePlan(
   refAtr: number,
   confidence: number,
   reasons: string[],
-): StructureSignalItem {
+): StructureSignalItem | null {
   const minSl = Math.max(2.2, refAtr * 0.8);
   const maxSl = Math.max(8.5, refAtr * 2.35);
   const rawDist = side === 'BUY' ? entry - rawSl : rawSl - entry;
-  const slDist = r2(Math.max(minSl, Math.min(maxSl, rawDist > 0 ? rawDist : refAtr * 1.15)));
+  if (!Number.isFinite(rawDist) || rawDist <= 0 || rawDist > maxSl) return null;
+  const slDist = r2(Math.max(minSl, rawDist));
   const stopLoss = r2(side === 'BUY' ? entry - slDist : entry + slDist);
   const tp1 = r2(side === 'BUY' ? entry + slDist : entry - slDist);
   const tp2 = r2(side === 'BUY' ? entry + slDist * 1.8 : entry - slDist * 1.8);
@@ -284,7 +286,6 @@ export function analyzeCandleSignals(
   const tfMs = timeframeMs(tf);
   const structure = analyzeStructure(candles, opts.spotPrice ?? null);
   const h1Trend = opts.h1Trend ?? null;
-  const m15Trend = opts.m15Trend ?? null;
 
   if (candles.length < 22) {
     return {
@@ -329,6 +330,21 @@ export function analyzeCandleSignals(
 
   const { obs: causalObs, fvgs: causalFvgs } = buildCausalZones(candles, atrArr, lastAtr, closedEnd);
 
+  // Completed higher-timeframe candles are timestamped by when they became available.
+  const trendSeries = (target: '15m' | '1h') => {
+    if (timeframeMs(target) < tfMs) return [];
+    const bars = target === tf ? candles.slice(0, closedEnd)
+      : aggregateCandles(candles.slice(0, closedEnd), target, true);
+    const averages = ema(bars.map((b) => b.close), 9);
+    return bars.map((b, index) => ({
+      availableAt: b.time + timeframeMs(target),
+      trend: index < 9 ? null : b.close > averages[index] && averages[index] > averages[index - 1]
+        ? 'UP' as const : b.close < averages[index] && averages[index] < averages[index - 1]
+          ? 'DOWN' as const : 'FLAT' as const,
+    }));
+  };
+  const hourlyTrends = trendSeries('1h');
+  const quarterHourTrends = trendSeries('15m');
   const recentSignals: StructureSignalItem[] = [];
   const completedLog: Array<{
     sig: StructureSignalItem;
@@ -337,6 +353,7 @@ export function analyzeCandleSignals(
     h1TrendAtEntry: 'UP' | 'DOWN' | 'FLAT' | null;
   }> = [];
   let blockedByLearning = 0;
+  let latestRejection: string[] = [];
   const scanStart = Math.max(8, closedEnd - 180);
   let lockedUntilIdx = -1;
 
@@ -360,19 +377,9 @@ export function analyzeCandleSignals(
     const locE50Prev = i >= 6 ? ema50Arr[i - 6] : undefined;
     const locRsi = rsiArr[i];
 
-    // Causal trend at bar i: use point-in-time EMA50 slope across historical bars so past trades never repaint;
-    // on the live tail (last 3 closed bars), incorporate live h1Trend when provided.
-    let barHtfTrend: 'UP' | 'DOWN' | 'FLAT' | null = null;
-    if (i >= closedEnd - 3 && h1Trend !== null) {
-      barHtfTrend = h1Trend;
-    } else if (Number.isFinite(locE50) && Number.isFinite(locE50Prev)) {
-      if (c.close > locE50! && locE50! > locE50Prev!) barHtfTrend = 'UP';
-      else if (c.close < locE50! && locE50! < locE50Prev!) barHtfTrend = 'DOWN';
-      else barHtfTrend = 'FLAT';
-    } else {
-      barHtfTrend = h1Trend;
-    }
-    const barM15Trend = i >= closedEnd - 3 ? m15Trend : barHtfTrend;
+    // Current external trend snapshots never alter historical candidates.
+    const barHtfTrend = hourlyTrends.findLast((t) => t.availableAt <= barCloseTime)?.trend ?? null;
+    const barM15Trend = quarterHourTrends.findLast((t) => t.availableAt <= barCloseTime)?.trend ?? null;
 
     const upperWick = c.high - Math.max(c.open, c.close);
     const lowerWick = Math.min(c.open, c.close) - c.low;
@@ -657,6 +664,16 @@ export function analyzeCandleSignals(
     }
 
     if (found) {
+      const priorAtr = atrArr[i - 1];
+      const quality = assessCandleQuality(candles, i, found.side, priorAtr,
+        foundTrigger === 'FVG_RETEST' || foundTrigger === 'ENGULFING_BOS', tfMs);
+      if (!quality.allowed) {
+        if (i === lastIdx) latestRejection = quality.reasons;
+        continue;
+      }
+      found.reasons.push(`Candle close strength ${(quality.closeLocation * 100).toFixed(0)}%, range ${quality.rangeAtr.toFixed(2)} times prior ATR`);
+      if (barHtfTrend) found.reasons.push(`Closed 1H candle trend at entry: ${barHtfTrend}`);
+      if (barM15Trend) found.reasons.push(`Closed 15M candle trend at entry: ${barM15Trend}`);
       // Opposing Order Block wall clearance check: never buy straight into an unmitigated Bearish OB ceiling (or sell into Bullish OB floor)
       const blockedByWall =
         found.side === 'BUY'
@@ -695,7 +712,7 @@ export function analyzeCandleSignals(
       if (isDualAligned) found.reasons.push('HTF + MTF trend aligned with trade direction (+4% conf)');
       if (lp.extraSlAtrBuffer > 0) {
         const extra = r2(lp.extraSlAtrBuffer * locAtr);
-        const newSlDist = r2(Math.min(Math.max(8.5, locAtr * 2.6), found.slDistance + extra));
+        const newSlDist = r2(Math.max(found.slDistance, Math.min(Math.max(8.5, locAtr * 2.6), found.slDistance + extra)));
         found.slDistance = newSlDist;
         found.stopLoss = r2(found.side === 'BUY' ? found.entry - newSlDist : found.entry + newSlDist);
         found.tp1 = r2(found.side === 'BUY' ? found.entry + newSlDist : found.entry - newSlDist);
@@ -742,7 +759,7 @@ export function analyzeCandleSignals(
     };
   }
 
-  const waitReasons: string[] = [];
+  const waitReasons: string[] = [...latestRejection];
   if (h1Trend) waitReasons.push(`1H trend is ${h1Trend} · ${tf.toUpperCase()} EMA9/21 is ${emaBias}`);
   if (structure.nearestAbove) {
     waitReasons.push(
