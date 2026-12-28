@@ -7,6 +7,7 @@ import { createAiBriefScheduler, generateAiGoldBrief } from './aiBrief.ts';
 import { createEngine } from './engine.ts';
 import { createServer } from './server.ts';
 import {
+  createSubscribers,
   createTelegramCommands,
   createTelegramNotifier,
   formatNewsList,
@@ -65,11 +66,13 @@ async function main(): Promise<void> {
 
   const engine = createEngine(cfg, { paperFilePath: 'logs/paper-account.json' });
 
+  const subscribers = createSubscribers(process.env.TELEGRAM_SUBSCRIBERS_FILE || 'logs/telegram-subscribers.json');
   const notifiers: Notifier[] = [createConsoleNotifier(), createLogNotifier(cfg.logFile)];
   if (cfg.telegramToken && cfg.telegramChatId) {
     notifiers.push(
       createTelegramNotifier(cfg.telegramToken, cfg.telegramChatId, fetch, {
         publicUrl: cfg.publicUrl,
+        subscribers,
       }),
     );
   }
@@ -100,6 +103,7 @@ async function main(): Promise<void> {
   const tgCommands =
     cfg.telegramToken && cfg.telegramChatId
       ? createTelegramCommands({
+          subscribers,
           token: cfg.telegramToken,
           chatId: cfg.telegramChatId,
           getState: () => engine.getState(),

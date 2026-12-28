@@ -9,6 +9,7 @@ import {
   createTelegramNotifier,
   sendTelegramText,
   createTelegramCommands,
+  createSubscribers,
 } from '../src/notifiers/telegram.ts';
 import { createLogNotifier } from '../src/notifiers/log.ts';
 import { createConsoleNotifier } from '../src/notifiers/console.ts';
@@ -209,7 +210,7 @@ test('sendTelegramText & notifier: HTTP/network errors never throw and never lea
   assert.ok(logged.every((l) => !l.includes('SECRETTOKEN')));
 });
 
-test('createTelegramCommands: handles /status /last /help and ignores other chatIds', async () => {
+test('createTelegramCommands: handles /status /last /help and ignores unrecognized chat types', async () => {
   const sent: Array<{ chat_id: string; text: string }> = [];
   let pollCount = 0;
   const cmds = createTelegramCommands({
@@ -301,4 +302,62 @@ test('console notifier prints signal and update lines', (t) => {
   assert.equal(out.length, 2);
   assert.ok(out[0].includes('BUY') && out[0].includes('3701.20') && out[0].includes('3694.80'));
   assert.ok(out[1].includes('[TP2]') && out[1].includes('+2.00R'));
+});
+
+test('private subscribers get their own replies and alerts without owner data or reset access', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'xau-tg-'));
+  const file = join(dir, 'subscribers.json');
+  const subscribers = createSubscribers(file);
+  const sent: Array<{ chat_id: string; text: string }> = [];
+  let resets = 0;
+  const send = (async (_url, init) => {
+    sent.push(JSON.parse(String(init?.body)));
+    return new Response('{"ok":true}');
+  }) as typeof fetch;
+  const notifier = createTelegramNotifier('TOK', '42', send, { subscribers, publicUrl: 'https://private.example' });
+  async function receive(commands: string[]) {
+    let first = true;
+    const done = Promise.withResolvers<void>();
+    const bot = createTelegramCommands({
+      token: 'TOK', chatId: '42', subscribers,
+      getState: () => makeState([tracked({})]),
+      resetPaper: () => { resets++; throw new Error('unexpected reset'); },
+      fetchFn: async (url, init) => {
+        if (!String(url).includes('/getUpdates')) return send(url, init);
+        if (!first) {
+          done.resolve();
+          return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error())));
+        }
+        first = false;
+        const result = commands.map((text, update_id) => ({
+          update_id, message: { chat: { id: 999, type: 'private' }, text },
+        }));
+        return Response.json({ ok: true, result });
+      },
+    });
+    bot.start();
+    try { await done.promise; } finally { bot.stop(); }
+  }
+  try {
+    await receive(['/start', '/start', '/status', '/last', '/paper reset 500', '/news']);
+    assert.equal(resets, 0);
+    assert.equal(sent.length, 6);
+    assert.ok(sent.every(m => m.chat_id === '999' && !/Daily risk|Lots:|Risk \$/.test(m.text)));
+    assert.match(sent[2].text, /XAUUSD Status/);
+    assert.match(sent[3].text, /BUY XAUUSD/);
+    assert.deepEqual(createSubscribers(file).list(), ['999']);
+    sent.length = 0;
+    await notifier.notify(sig());
+    await notifier.notifyUpdate?.(tracked({ status: 'SL' }));
+    assert.deepEqual(sent.map(m => m.chat_id), ['42', '999', '42', '999']);
+    assert.match(sent[0].text, /Lots:/);
+    assert.doesNotMatch(sent[1].text, /Lots:|private.example/);
+    await receive(['/stop']);
+    assert.deepEqual(createSubscribers(file).list(), []);
+    sent.length = 0;
+    await notifier.notify(sig());
+    assert.deepEqual(sent.map(m => m.chat_id), ['42']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

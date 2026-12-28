@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { AppState, DxyVerdict, NewsEvent, Notifier, SetupName, Signal, TrackedSignal } from '../types.ts';
 import { formatPaperAccountTelegram } from '../paperAccount.ts';
 import type { PaperAccountSnapshot } from '../paperAccount.ts';
@@ -50,7 +52,7 @@ function fmtSignedR(r: number): string {
 }
 
 /** HTML-formatted MT5-ready Telegram signal card. */
-export function formatTelegramMessage(s: Signal, opts?: { publicUrl?: string }): string {
+export function formatTelegramMessage(s: Signal, opts?: { publicUrl?: string; hideSizing?: boolean }): string {
   const icon = s.side === 'BUY' ? '🟢' : '🔴';
   const adxPart = s.adx !== null && s.adx !== undefined ? ` (ADX ${Math.round(s.adx)})` : '';
   const dxyPart = DXY_LABELS[s.dxy] ?? String(s.dxy).toLowerCase();
@@ -60,7 +62,7 @@ export function formatTelegramMessage(s: Signal, opts?: { publicUrl?: string }):
     `SL: <b>${s.stopLoss.toFixed(2)}</b> (${Math.round(s.slPoints)} pts)`,
     `TP1: <b>${s.tp1.toFixed(2)}</b> → close 50%, SL to entry`,
     `TP2: <b>${s.tp2.toFixed(2)}</b>`,
-    `Lots: <b>${s.lots.toFixed(2)}</b> · Risk $${s.riskUsd.toFixed(2)} (${fmtPct(s.riskPct)}%)`,
+    ...(opts?.hideSizing ? [] : [`Lots: <b>${s.lots.toFixed(2)}</b> · Risk $${s.riskUsd.toFixed(2)} (${fmtPct(s.riskPct)}%)`]),
     `R:R ${s.rr.toFixed(2)} · Conf ${Math.round(s.confidence)}% (Grade ${setupGrade(s.confidence)})`,
     `Regime ${esc(s.regime)}${adxPart} · DXY ${esc(dxyPart)} · ${esc(s.session)} session`,
     `Valid until ${esc(fmtLocalTime(s.expiresAt))}`,
@@ -119,6 +121,7 @@ export async function sendTelegramText(
   try {
     const res = await fetchFn(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
+      signal: AbortSignal.timeout(8000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: chatId,
@@ -139,24 +142,65 @@ export async function sendTelegramText(
   }
 }
 
-export function createTelegramNotifier(
-  token: string,
-  chatId: string,
-  fetchFn: typeof fetch = fetch,
-  opts?: { publicUrl?: string },
-): Notifier {
+export function createSubscribers(path?: string) {
+  let ids = new Set<string>();
+  if (path && existsSync(path)) {
+    try {
+      const saved = JSON.parse(readFileSync(path, 'utf8'));
+      if (!Array.isArray(saved) || saved.some(id => typeof id !== 'string' || !/^[1-9]\d*$/.test(id))) {
+        throw new Error('Invalid Telegram subscribers');
+      }
+      ids = new Set(saved);
+    } catch {
+      console.error('[telegram] Could not load subscriptions');
+    }
+  }
   return {
-    name: 'telegram',
-    async notify(signal: Signal): Promise<void> {
-      await sendTelegramText(token, chatId, formatTelegramMessage(signal, opts), fetchFn);
-    },
-    async notifyUpdate(signal: TrackedSignal): Promise<void> {
-      await sendTelegramText(token, chatId, formatTelegramUpdate(signal), fetchFn);
+    list: () => [...ids],
+    set(id: string, enabled: boolean) {
+      if (ids.has(id) === enabled) return;
+      if (enabled) ids.add(id);
+      else ids.delete(id);
+      if (path) {
+        try {
+          mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path + '.tmp', JSON.stringify([...ids]), { mode: 0o600 });
+          renameSync(path + '.tmp', path);
+        } catch {
+          console.error('[telegram] Could not save subscriptions. Changes are active in memory.');
+        }
+      }
     },
   };
 }
 
-function formatStatusReply(st: AppState): string {
+type Subscribers = ReturnType<typeof createSubscribers>;
+
+export function createTelegramNotifier(
+  token: string,
+  chatId: string,
+  fetchFn: typeof fetch = fetch,
+  opts?: { publicUrl?: string; subscribers?: Subscribers },
+): Notifier {
+  async function broadcast(ownerText: string, publicText: string) {
+    await sendTelegramText(token, chatId, ownerText, fetchFn);
+    for (const id of opts?.subscribers?.list() ?? []) {
+      if (id !== chatId) await sendTelegramText(token, id, publicText, fetchFn);
+    }
+  }
+  return {
+    name: 'telegram',
+    async notify(signal: Signal): Promise<void> {
+      await broadcast(formatTelegramMessage(signal, opts), formatTelegramMessage(signal, { hideSizing: true }));
+    },
+    async notifyUpdate(signal: TrackedSignal): Promise<void> {
+      const update = formatTelegramUpdate(signal);
+      await broadcast(update, update);
+    },
+  };
+}
+
+function formatStatusReply(st: AppState, owner = true): string {
   const ctx = st.context;
   const g = ctx.guard;
   const priceStr = st.lastTick ? st.lastTick.price.toFixed(2) : 'waiting…';
@@ -181,7 +225,7 @@ function formatStatusReply(st: AppState): string {
     `Session: ${sessionStr}`,
     `Regime: ${esc(ctx.regime.state)}${adxStr}`,
     `News: ${newsStr}`,
-    `Daily risk: ${dailyStr}`,
+    ...(owner ? [`Daily risk: ${dailyStr}`] : []),
     `Latest signal: ${sigStr}`,
   ].join('\n');
 }
@@ -189,7 +233,7 @@ function formatStatusReply(st: AppState): string {
 interface TgUpdate {
   update_id: number;
   message?: {
-    chat?: { id?: number | string };
+    chat?: { id?: number | string; type?: string };
     text?: string;
   };
 }
@@ -245,6 +289,7 @@ export function formatNewsList(
 export function createTelegramCommands(opts: {
   token: string;
   chatId: string;
+  subscribers?: Subscribers;
   getState: () => AppState;
   getNewsEvents?: () => NewsEvent[];
   runAudit?: () => Promise<string>;
@@ -262,16 +307,28 @@ export function createTelegramCommands(opts: {
   let backoffMs = 2000;
   let fails = 0;
 
-  async function handleCommand(text: string): Promise<void> {
+  async function handleCommand(text: string, replyId: string): Promise<void> {
     const cmd = text.trim().split(/\s+/)[0]?.split('@')[0]?.toLowerCase();
+    const owner = replyId === String(opts.chatId);
+    if (!owner && !['/status', '/news', '/last'].includes(cmd)) {
+      const subscribed = cmd === '/start' || cmd === '/subscribe';
+      if (subscribed || cmd === '/stop') opts.subscribers?.set(replyId, subscribed);
+      const intro = cmd === '/stop' ? 'Signal alerts stopped.'
+        : subscribed && opts.subscribers ? 'Signal alerts enabled.'
+        : cmd === '/help' ? 'XAUUSD commands' : 'This command is unavailable in this chat.';
+      const commands = '/status - market status\n/news - upcoming events\n/last - latest signal';
+      const alerts = opts.subscribers ? '\n/start - enable signal alerts\n/stop - turn off alerts' : '';
+      await sendTelegramText(opts.token, replyId, `<b>${intro}</b>\n${commands}${alerts}`, fetchFn);
+      return;
+    }
     if (cmd === '/status') {
-      await sendTelegramText(opts.token, opts.chatId, formatStatusReply(opts.getState()), fetchFn);
+      await sendTelegramText(opts.token, replyId, formatStatusReply(opts.getState(), owner), fetchFn);
     } else if (cmd === '/news') {
       const evs = opts.getNewsEvents ? opts.getNewsEvents() : [];
       const msg = formatNewsList(evs, opts.newsCurrencies ?? ['USD'], opts.newsImpacts ?? ['High']);
-      await sendTelegramText(opts.token, opts.chatId, msg, fetchFn);
+      await sendTelegramText(opts.token, replyId, msg, fetchFn);
     } else if (cmd === '/stats') {
-      await sendTelegramText(opts.token, opts.chatId, formatStatsReply(opts.getState()), fetchFn);
+      await sendTelegramText(opts.token, replyId, formatStatsReply(opts.getState()), fetchFn);
     } else if (cmd === '/paper') {
       const parts = text.trim().split(/\s+/);
       const sub = parts[1]?.toLowerCase();
@@ -281,56 +338,56 @@ export function createTelegramCommands(opts: {
         const snap = opts.resetPaper(bal);
         await sendTelegramText(
           opts.token,
-          opts.chatId,
+          replyId,
           `🔄 Paper account reset to <b>$${snap.startBalance.toFixed(2)}</b>.\n\n${formatPaperAccountTelegram(snap)}`,
           fetchFn,
         );
       } else {
         const paper = opts.getState().paper;
         const msg = paper ? formatPaperAccountTelegram(paper) : 'Paper trading simulator is not enabled.';
-        await sendTelegramText(opts.token, opts.chatId, msg, fetchFn);
+        await sendTelegramText(opts.token, replyId, msg, fetchFn);
       }
     } else if (cmd === '/audit') {
       if (!opts.runAudit) {
-        await sendTelegramText(opts.token, opts.chatId, 'Weekly audit is not enabled on this instance.', fetchFn);
+        await sendTelegramText(opts.token, replyId, 'Weekly audit is not enabled on this instance.', fetchFn);
       } else {
-        await sendTelegramText(opts.token, opts.chatId, '⏳ Running Gold strategy health audit (~10s)…', fetchFn);
+        await sendTelegramText(opts.token, replyId, '⏳ Running Gold strategy health audit (~10s)…', fetchFn);
         try {
           const report = await opts.runAudit();
-          await sendTelegramText(opts.token, opts.chatId, report, fetchFn);
+          await sendTelegramText(opts.token, replyId, report, fetchFn);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          await sendTelegramText(opts.token, opts.chatId, `⚠️ Audit failed: ${esc(msg)}`, fetchFn);
+          await sendTelegramText(opts.token, replyId, `⚠️ Audit failed: ${esc(msg)}`, fetchFn);
         }
       }
     } else if (cmd === '/brief') {
       if (!opts.runBrief) {
         await sendTelegramText(
           opts.token,
-          opts.chatId,
+          replyId,
           'AI Briefing is not enabled yet. Add <b>GEMINI_API_KEY</b> in Render Environment to turn it on.',
           fetchFn,
         );
       } else {
-        await sendTelegramText(opts.token, opts.chatId, '🧠 Writing AI Gold briefing (~3s)…', fetchFn);
+        await sendTelegramText(opts.token, replyId, '🧠 Writing AI Gold briefing (~3s)…', fetchFn);
         try {
           const brief = await opts.runBrief();
-          await sendTelegramText(opts.token, opts.chatId, brief, fetchFn);
+          await sendTelegramText(opts.token, replyId, brief, fetchFn);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          await sendTelegramText(opts.token, opts.chatId, `⚠️ AI Brief failed: ${esc(msg)}`, fetchFn);
+          await sendTelegramText(opts.token, replyId, `⚠️ AI Brief failed: ${esc(msg)}`, fetchFn);
         }
       }
     } else if (cmd === '/last') {
       const latest = opts.getState().signals[0];
       const msg = latest
-        ? `${formatTelegramMessage(latest)}\n\nStatus: <b>${esc(latest.status)}</b> (${fmtSignedR(latest.resultR)})`
+        ? `${formatTelegramMessage(latest, { hideSizing: !owner })}\n\nStatus: <b>${esc(latest.status)}</b> (${fmtSignedR(latest.resultR)})`
         : 'No signals yet.';
-      await sendTelegramText(opts.token, opts.chatId, msg, fetchFn);
+      await sendTelegramText(opts.token, replyId, msg, fetchFn);
     } else if (cmd === '/help' || cmd === '/start') {
       await sendTelegramText(
         opts.token,
-        opts.chatId,
+        replyId,
         '<b>Commands</b>\n/status — price, session, regime, news, daily risk\n/paper — live $20 virtual paper trading account &amp; profit\n/brief — AI Gold news &amp; session briefing\n/stats — win rate, TP/SL breakdown &amp; total R\n/audit — run 30-day Gold strategy health check\n/news — upcoming FOMC / CPI / PPI / NFP USD news\n/last — latest signal\n/help — this message',
         fetchFn,
       );
@@ -356,8 +413,11 @@ export function createTelegramCommands(opts: {
           if (u.update_id >= offset) offset = u.update_id + 1;
           const chatId = u.message?.chat?.id;
           const text = u.message?.text;
-          if (chatId !== undefined && String(chatId) === String(opts.chatId) && text?.startsWith('/')) {
-            await handleCommand(text);
+          if (chatId === undefined || !text?.startsWith('/')) continue;
+          const id = String(chatId);
+          const privateChat = u.message?.chat?.type === 'private' && /^[1-9]\d*$/.test(id);
+          if (id === String(opts.chatId) || privateChat) {
+            await handleCommand(text, id);
           }
         }
       }

@@ -38,6 +38,12 @@ Dashboard (LAN):   http://192.168.1.25:3000
 3. Visit `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in a browser and copy your `chat.id`.
 4. Add `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` (and optionally `PUBLIC_URL=http://<YOUR_LAN_IP>:3000`) to `.env`, then restart.
 
+### Private Telegram chats
+
+Anyone who messages the bot privately can use `/status`, `/news`, `/last` and `/help`. Send `/start` to subscribe to new signals and trade updates, or `/stop` to unsubscribe. The configured `TELEGRAM_CHAT_ID` retains owner commands and detailed sizing. Other groups are ignored.
+
+Subscriber chat IDs are stored in `logs/telegram-subscribers.json`. Set `TELEGRAM_SUBSCRIBERS_FILE` to a persistent file path to retain signups across host filesystem replacements. If the file disappears, subscribers can send `/start` again.
+
 ### Telegram Features
 - **MT5-ready signal cards**: Entry, SL (with points), TP1 (close 50% & move SL to BE), TP2, Lots, Risk $, R:R, Regime, DXY verdict, Expiry, and Warnings.
 - **Live trade updates**: Automatic messages when virtual tracking hits `TP1`, `TP2`, `SL`, `BE`, or `EXPIRED`.
