@@ -194,6 +194,8 @@ export function createEngine(
 
   const onTick = (tick: Tick): void => {
     try {
+      if (!Number.isFinite(tick.time) || !Number.isFinite(tick.price) || tick.price <= 0) return;
+      if (lastTick && tick.time < lastTick.time) return;
       lastTick = tick;
       if (!connected) setConnected(true);
 
@@ -234,11 +236,11 @@ export function createEngine(
           historyLoaded = true;
         }
 
-        const ctxNow = closed.time + timeframeMs(cfg.timeframe);
+        const ctxNow = tick.time;
         const ctx = buildContext(ctxNow);
         safeEach(contextL, (l) => l(ctx));
 
-        if (ctx.guard.allowed) {
+        if (ctx.guard.allowed && tick.time - closed.time < 2 * timeframeMs(cfg.timeframe)) {
           const m15 = aggregateCandles(m5, '15m', true);
           const h1 = aggregateCandles(m5, '1h', true);
           const tier1NewsToday = calendarSource
@@ -263,7 +265,18 @@ export function createEngine(
             candidates = [];
           }
 
-          for (const cand of candidates) {
+          for (const candidate of candidates) {
+            // XAUUSD setups share exposure. Wait until the current trade is resolved.
+            if (bus.history().some((s) => s.status === 'OPEN' || s.status === 'TP1')) break;
+            const quote = feed.hasRealSpread
+              ? (candidate.side === 'BUY' ? tick.ask : tick.bid)
+              : tick.price;
+            if (!Number.isFinite(quote) || quote <= 0) continue;
+            const cand = { ...candidate, entry: Math.round(quote * 100) / 100 };
+            const validGeometry = cand.side === 'BUY'
+              ? cand.stopLoss < cand.entry && cand.entry < cand.tp1 && cand.tp1 < cand.tp2
+              : cand.stopLoss > cand.entry && cand.entry > cand.tp1 && cand.tp1 > cand.tp2;
+            if (!validGeometry) continue;
             const dailyNow = riskTracker.state(ctxNow);
             if (dailyNow.usedSetups.includes(cand.setup)) continue;
 
@@ -277,6 +290,7 @@ export function createEngine(
               sizing.slDistance > 0
                 ? Math.round((Math.abs(cand.tp2 - cand.entry) / sizing.slDistance) * 100) / 100
                 : 0;
+            if (Math.abs(cand.tp2 - cand.entry) / sizing.slDistance < cfg.strategy.minRR) continue;
             const warnings = [...ctx.guard.warnings];
             if (sizing.overRisk) warnings.push('Min lot exceeds target risk');
 

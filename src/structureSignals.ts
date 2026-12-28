@@ -702,7 +702,8 @@ export function analyzeCandleSignals(
         found.tp2 = r2(found.side === 'BUY' ? found.entry + newSlDist * 1.8 : found.entry - newSlDist * 1.8);
         found.reasons.push(`SL Wick Shield applied (+$${extra.toFixed(2)} cushion from past SL lesson)`);
       }
-      if (patDelta > 0) found.reasons.push(`Pattern hot streak bonus (+${patDelta}% conf)`);
+      if (patDelta < 0) found.reasons.push(`Recent pattern performance adjustment (${patDelta} confidence points)`);
+      if (counterDelta < 0) found.reasons.push(`Recent counter-trend losses (${counterDelta} confidence points)`);
 
       const ev = evaluateOutcome(found, candles, i + 1);
       found.outcome = ev.outcome;

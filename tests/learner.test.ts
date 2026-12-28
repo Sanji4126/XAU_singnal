@@ -21,7 +21,7 @@ const makeSig = (over: Partial<StructureSignalItem>): StructureSignalItem => ({
   ...over,
 });
 
-test('buildLearningProfile widens SL wick shield after quick-wick SLs and penalizes counter-trend SLs', () => {
+test('buildLearningProfile keeps adjustments neutral with insufficient evidence', () => {
   const lp = buildLearningProfile(
     [
       { sig: makeSig({ side: 'BUY', outcome: 'SL' }), entryIdx: 10, closedIdx: 11, h1TrendAtEntry: 'UP' },
@@ -32,13 +32,13 @@ test('buildLearningProfile widens SL wick shield after quick-wick SLs and penali
   );
   assert.equal(lp.slReviewed, 2);
   assert.equal(lp.blockedByLearning, 1);
-  assert.ok(lp.extraSlAtrBuffer >= 0.25, 'expected extra SL wick buffer after 1-bar quick-wick SL');
-  assert.ok(lp.counterTrendPenalty >= 8, 'expected counter-trend penalty after SELL against 1H UP hit SL');
+  assert.equal(lp.extraSlAtrBuffer, 0);
+  assert.equal(lp.counterTrendPenalty, 0);
   assert.ok(lp.mistakes.length === 2);
-  assert.ok(lp.activeRules.length >= 2);
+  assert.ok(lp.activeRules.length >= 1);
 });
 
-test('buildLearningProfile penalizes consecutive SLs on the same pattern and boosts proven streaks', () => {
+test('buildLearningProfile does not adapt to two wins or two losses', () => {
   const lp = buildLearningProfile(
     [
       { sig: makeSig({ side: 'BUY', trigger: 'ENGULFING_BOS', outcome: 'SL' }), entryIdx: 10, closedIdx: 14, h1TrendAtEntry: 'UP' },
@@ -48,6 +48,25 @@ test('buildLearningProfile penalizes consecutive SLs on the same pattern and boo
     ],
     [],
   );
-  assert.equal(lp.patternAdjustments['BUY:ENGULFING_BOS'], -12);
-  assert.equal(lp.patternAdjustments['SELL:OB_REJECTION'], 4);
+  assert.equal(lp.patternAdjustments['BUY:ENGULFING_BOS'], undefined);
+  assert.equal(lp.patternAdjustments['SELL:OB_REJECTION'], undefined);
 });
+
+ test('learner applies penalties with sufficient history and ages out old losses', () => {
+  const losses = Array.from({ length: 8 }, (_, i) => ({
+    sig: makeSig({ outcome: 'SL' }), entryIdx: i * 4, closedIdx: i * 4 + 3,
+    h1TrendAtEntry: 'DOWN' as const,
+  }));
+  const profile = buildLearningProfile(losses, []);
+  assert.equal(profile.patternAdjustments['BUY:LIQUIDITY_SWEEP'], -12);
+  assert.equal(profile.counterTrendPenalty, 8);
+  assert.equal(profile.extraSlAtrBuffer, 0);
+  const wins = Array.from({ length: 50 }, (_, i) => ({
+    sig: makeSig({ outcome: 'TP2' }), entryIdx: 100 + i * 4, closedIdx: 103 + i * 4,
+    h1TrendAtEntry: 'UP' as const,
+  }));
+  const recovered = buildLearningProfile([...losses, ...wins], []);
+  assert.equal(recovered.tradesReviewed, 50);
+  assert.equal(recovered.counterTrendPenalty, 0);
+  assert.deepEqual(recovered.patternAdjustments, {});
+ });

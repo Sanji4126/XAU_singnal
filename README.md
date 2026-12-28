@@ -104,3 +104,12 @@ npm test
 - **Virtual tracking only**: Because you execute manually on MT5 Mobile, the app tracks `TP1`/`TP2`/`SL`/`BE`/`EXPIRED` using feed prices rather than your actual broker fills.
 - **Spot vs Broker**: Small price differences ($0.20–$1.50) can exist between public spot feeds and your MT5 broker. Always check your MT5 chart before placing an order.
 - **Disclaimer**: This software is for educational and informational purposes only. Trading XAUUSD carries substantial risk of loss.
+
+
+### Adaptive structure learning
+
+The learner uses the latest 50 completed historical replay trades in closure order. Candidates use only earlier closed outcomes. Pattern penalties require eight TP2/SL outcomes. Counter-trend penalties and wick cushions require eight completed outcomes and three qualifying losses. Wick losses require candle recovery across the stop. BE outcomes do not count as pattern wins. Winning streaks receive no confidence boost.
+
+These thresholds are provisional engineering choices. Learning is reconstructed from chart history, not persisted broker fills. Confidence is a heuristic score. Future profitability requires chronological held-out evaluation with execution costs.
+
+Research references include https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html and https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf. These inform validation practice, not the numerical thresholds.

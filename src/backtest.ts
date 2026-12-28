@@ -124,7 +124,7 @@ export function backtest(
     }
 
     // 2. Warm-up & guards
-    if (i < 60) continue;
+    if (i < 60 || active.length > 0) continue;
     if (isWeekendClosed(now) || isRollover(now)) continue;
 
     const nStat = newsStatus(newsEvents, now, {
@@ -174,6 +174,7 @@ export function backtest(
     });
 
     for (const cand of candidates) {
+      if (active.length > 0) break;
       const dailyNow = dailyTracker.state(now);
       if (dailyNow.usedSetups.includes(cand.setup)) continue;
 
@@ -185,7 +186,7 @@ export function backtest(
       if (!validGeom) continue;
 
       const slDist = r2(Math.abs(entry - cand.stopLoss));
-      if (slDist <= 0) continue;
+      if (slDist <= 0 || Math.abs(cand.tp2 - entry) / slDist < cfg.minRR) continue;
       const rr = r2(Math.abs(cand.tp2 - entry) / slDist);
 
       const session = sessionOf(now);
