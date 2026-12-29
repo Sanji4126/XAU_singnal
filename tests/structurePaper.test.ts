@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkStructureEntry, createStructurePaperTracker } from '../src/structurePaper.ts';
+import { checkStructureEntry, createStructurePaperTracker, STRUCTURE_STOP_PAUSE_MS } from '../src/structurePaper.ts';
 import { DEFAULT_RISK } from '../src/config.ts';
 import type { CandleSignalItem } from '../src/structureSignals.ts';
 
@@ -102,7 +102,52 @@ it('checks net reward, adverse moves and round-trip cost for both sides', () => 
     assert.ok(live.allowed);
     assert.equal(live.sizing.lots, 0.04);
     assert.equal(checkStructureEntry(setup, 3650, 20, RISK, 0.6).allowed, false);
+    assert.equal(checkStructureEntry(setup, 3650 - direction * 1.9, 20, RISK).allowed, true);
+    assert.equal(checkStructureEntry(setup, 3650 - direction * 2, 20, RISK).allowed, false);
     assert.equal(checkStructureEntry(setup, 3650 - direction * 3.6, 20, RISK).allowed, false);
     assert.equal(checkStructureEntry(setup, 3650, 4, RISK).allowed, false);
   }
+});
+
+it('pauses after two full stops in the same day, even with a winner between them', () => {
+  const start = Date.parse('2026-12-21T03:00:00Z');
+  const tracker = createStructurePaperTracker({ risk: RISK, now: () => start, stopPauseThreshold: 2 });
+  const open = (id: string, time: number) => tracker.onLiveSetup(makeSetup({ id, time }), time, 3650);
+  open('first', start);
+  tracker.onTick(3651, start + 1000);
+  tracker.onTick(3646, start + 2000);
+  assert.equal(tracker.snapshot(start + 2000).todayTrades[0]?.bestR, 0.25);
+  open('winner', start + 3000);
+  tracker.onTick(3657.2, start + 4000);
+  open('second', start + 5000);
+  tracker.onTick(3646, start + 6000);
+  open('blocked', start + 7000);
+  const paused = tracker.snapshot(start + 7000);
+  assert.equal(paused.stopLosses, 2);
+  assert.equal(paused.openPosition, null);
+  assert.match(paused.entryLock ?? '', /2 stop-loss/);
+  const resume = start + 6000 + STRUCTURE_STOP_PAUSE_MS;
+  open('after-pause', resume);
+  assert.equal(tracker.snapshot(resume).entryLock, null);
+  assert.equal(tracker.snapshot(resume).openPosition?.id, 'after-pause');
+  tracker.onTick(3657.2, resume + 1000);
+  const nextDay = start + 24 * 3600_000;
+  open('new-day', nextDay);
+  assert.equal(tracker.snapshot(nextDay).entryLock, null);
+  assert.equal(tracker.snapshot(nextDay).openPosition?.id, 'new-day');
+});
+
+it('keeps the configured paper loss lock active after the stop cooldown would expire', () => {
+  const start = Date.parse('2026-12-21T03:00:00Z');
+  const tracker = createStructurePaperTracker({
+    risk: { ...RISK, dailyLossLimitPct: 0.5 }, now: () => start, stopPauseThreshold: 2,
+  });
+  tracker.onLiveSetup(makeSetup({ time: start }), start, 3650);
+  tracker.onTick(3646, start + 1000);
+  const later = start + 2 * STRUCTURE_STOP_PAUSE_MS;
+  tracker.onLiveSetup(makeSetup({ id: 'later', time: later }), later, 3650);
+  const snapshot = tracker.snapshot(later);
+  assert.equal(snapshot.stopLosses, 1);
+  assert.equal(snapshot.openPosition, null);
+  assert.match(snapshot.entryLock ?? '', /daily paper loss limit/i);
 });

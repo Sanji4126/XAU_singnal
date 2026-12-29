@@ -44,8 +44,8 @@ class FakeRes extends EventEmitter {
   }
 }
 
-const mkReq = (url: string, method = 'GET'): EventEmitter & { url: string; method: string } =>
-  Object.assign(new EventEmitter(), { url, method });
+const mkReq = (url: string, method = 'GET', headers: Record<string, string> = {}) =>
+  Object.assign(new EventEmitter(), { url, method, headers });
 
 const tick = (time: number, price: number): Tick => ({ time, bid: price, ask: price, price, spread: null });
 
@@ -196,10 +196,10 @@ function createFakeEngine() {
   };
 }
 
-async function setup() {
+async function setup(paperResetToken?: string) {
   const dir = await mkdtemp(join(tmpdir(), 'xau-pub-'));
-  await writeFile(join(dir, 'index.html'), '<html>hello-dashboard</html>');
-  await writeFile(join(dir, 'manifest.webmanifest'), '{"name":"XAUUSD Signals"}');
+  await writeFile(join(dir, 'analyzer.html'), '<html>hello-analyzer</html>');
+  await writeFile(join(dir, 'manifest.webmanifest'), '{"name":"XAUUSD Structure Signal Analyzer"}');
   let handler!: Handler;
   let listening = false;
   const fakeServer = Object.assign(new EventEmitter(), {
@@ -227,14 +227,14 @@ async function setup() {
   const { createServer } = await import(`../src/server.ts?stub=${Math.random()}`);
   const fake = createFakeEngine();
   const cfg = { ...loadConfig('.env.nonexistent', {}), port: 0 };
-  const server = createServer(fake.engine, cfg, dir, '0.0.0.0');
+  const server = createServer(fake.engine, cfg, dir, '0.0.0.0', { paperResetToken });
   await server.listen();
   (http as unknown as { createServer: unknown }).createServer = orig;
   syncBuiltinESMExports();
 
-  const call = async (url: string, method = 'GET'): Promise<FakeRes> => {
+  const call = async (url: string, method = 'GET', headers?: Record<string, string>): Promise<FakeRes> => {
     const res = new FakeRes();
-    handler(mkReq(url, method), res);
+    handler(mkReq(url, method, headers), res);
     for (let i = 0; i < 50 && !res.ended && res.status === 0; i++) await new Promise((r) => setTimeout(r, 5));
     await new Promise((r) => setTimeout(r, 5));
     return res;
@@ -260,20 +260,37 @@ test('server (socket-free): routes, manifest, context, health, and errors', asyn
     let r = await s.call('/');
     assert.equal(r.status, 200);
     assert.match(r.headers['Content-Type'], /text\/html/);
-    assert.ok(r.body.includes('hello-dashboard'));
+    assert.ok(r.body.includes('hello-analyzer'));
 
     assert.equal((await s.call('/index.html')).status, 200);
 
     r = await s.call('/manifest.webmanifest');
     assert.equal(r.status, 200);
     assert.match(r.headers['Content-Type'], /manifest\+json/);
-    assert.ok(r.body.includes('XAUUSD Signals'));
+    assert.ok(r.body.includes('XAUUSD Structure Signal Analyzer'));
 
     r = await s.call('/api/state');
     assert.equal(r.status, 200);
     const st = JSON.parse(r.body);
     assert.equal(st.feed, 'fake');
     assert.equal(st.lastTick.price, 3650);
+
+    r = await s.call('/api/structure-signal?tf=5m');
+    assert.equal(r.status, 200);
+    const structure = JSON.parse(r.body);
+    assert.equal(structure.version, '2.0');
+    assert.equal(structure.analysis.timeframe, '5m');
+    assert.equal(structure.quote.fresh, false);
+    assert.equal(structure.structurePaper.stopLosses, 0);
+    assert.equal(structure.structurePaper.entryLock, null);
+    assert.equal(structure.paperResetEnabled, false);
+    assert.equal((await s.call('/api/structure-paper/reset', 'POST')).status, 403);
+    assert.equal((await s.call('/api/paper/reset', 'POST')).status, 405);
+
+    r = await s.call('/api/structure-signal?tf=15m');
+    const higher = JSON.parse(r.body).analysis;
+    assert.equal(higher.action, 'WAIT');
+    assert.match(higher.reasons[0], /5M chart/);
 
     r = await s.call('/api/signals');
     assert.deepEqual(JSON.parse(r.body), []);
@@ -294,6 +311,23 @@ test('server (socket-free): routes, manifest, context, health, and errors', asyn
   }
 });
 
+test('server: an enabled paper reset requires the configured owner token', async () => {
+  const resetToken = 'test-paper-reset-token';
+  const s = await setup(resetToken);
+  try {
+    const data = await s.call('/api/structure-signal');
+    assert.equal(JSON.parse(data.body).paperResetEnabled, true);
+    assert.ok(!data.body.includes(resetToken));
+    assert.equal((await s.call('/api/structure-paper/reset', 'POST')).status, 401);
+    assert.equal((await s.call('/api/structure-paper/reset', 'POST', { authorization: 'Bearer test-paper-reset-other' })).status, 401);
+    const reset = await s.call('/api/structure-paper/reset', 'POST', { authorization: `Bearer ${resetToken}` });
+    assert.equal(reset.status, 200);
+    assert.equal(JSON.parse(reset.body).tradesCount, 0);
+  } finally {
+    await s.cleanup();
+  }
+});
+
 test('server (socket-free): path traversal attempts never leak files', async () => {
   const s = await setup();
   try {
@@ -308,7 +342,7 @@ test('server (socket-free): path traversal attempts never leak files', async () 
     ]) {
       const r = await s.call(p);
       assert.ok([400, 403, 404].includes(r.status), `${p} -> ${r.status}`);
-      assert.ok(!r.body.includes('hello-dashboard'), p);
+      assert.ok(!r.body.includes('hello-analyzer'), p);
       assert.ok(!r.body.includes('xau-signals"'), p);
     }
   } finally {

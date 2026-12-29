@@ -1,7 +1,7 @@
 import { overlappingNews } from './macro/calendar.ts';
 import type { NewsWindow } from './macro/calendar.ts';
 import type { Candle, MarketStructure, Side } from './types.ts';
-import { aggregateCandles, timeframeMs } from './candles.ts';
+import { aggregateCandles, bucketStart, timeframeMs } from './candles.ts';
 import { atr, ema, rsi } from './indicators.ts';
 import { isRollover, isWeekendClosed } from './time.ts';
 import { analyzeStructure } from './structure.ts';
@@ -35,6 +35,8 @@ export interface StructureSignalItem {
 }
 
 export type CandleSignalItem = StructureSignalItem;
+
+export type StructureProfile = 'v1' | 'v2';
 
 export interface StructureAnalysis {
   timeframe: '5m' | '15m' | '1h';
@@ -280,15 +282,18 @@ export function analyzeCandleSignals(
   opts: {
     timeframe?: '5m' | '15m' | '1h';
     spotPrice?: number | null;
+    chartStructure?: MarketStructure | null;
     confirmSweeps?: boolean;
+    profile?: StructureProfile;
     newsWindows?: NewsWindow[];
     h1Trend?: 'UP' | 'DOWN' | 'FLAT' | null;
     m15Trend?: 'UP' | 'DOWN' | 'FLAT' | null;
   } = {},
 ): StructureAnalysis {
   const tf = opts.timeframe ?? '5m';
+  const v2 = opts.profile === 'v2';
   const tfMs = timeframeMs(tf);
-  const structure = analyzeStructure(candles, opts.spotPrice ?? null);
+  const structure = opts.chartStructure ?? analyzeStructure(candles, opts.spotPrice ?? null);
   const h1Trend = opts.h1Trend ?? null;
 
   if (candles.length < 22) {
@@ -336,12 +341,21 @@ export function analyzeCandleSignals(
 
   // Completed higher-timeframe candles are timestamped by when they became available.
   const trendSeries = (target: '15m' | '1h') => {
-    if (timeframeMs(target) < tfMs) return [];
-    const bars = target === tf ? candles.slice(0, closedEnd)
-      : aggregateCandles(candles.slice(0, closedEnd), target, true);
+    const targetMs = timeframeMs(target);
+    if (targetMs < tfMs) return [];
+    const closed = candles.slice(0, closedEnd);
+    let bars = target === tf ? closed : aggregateCandles(closed, target, true);
+    if (v2 && targetMs > tfMs) {
+      const counts = new Map<number, number>();
+      for (const candle of closed) {
+        const bucket = bucketStart(candle.time, target);
+        counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+      }
+      bars = bars.filter((bar) => counts.get(bar.time) === targetMs / tfMs);
+    }
     const averages = ema(bars.map((b) => b.close), 9);
     return bars.map((b, index) => ({
-      availableAt: b.time + timeframeMs(target),
+      availableAt: b.time + targetMs,
       trend: index < 9 ? null : b.close > averages[index] && averages[index] > averages[index - 1]
         ? 'UP' as const : b.close < averages[index] && averages[index] < averages[index - 1]
           ? 'DOWN' as const : 'FLAT' as const,
@@ -349,6 +363,11 @@ export function analyzeCandleSignals(
   };
   const hourlyTrends = trendSeries('1h');
   const quarterHourTrends = trendSeries('15m');
+  function trendAt(series: typeof hourlyTrends, closeTime: number, maxAge: number) {
+    const point = series.findLast((trend) => trend.availableAt <= closeTime);
+    if (!point || (v2 && closeTime - point.availableAt >= maxAge)) return null;
+    return point.trend;
+  }
   const recentSignals: StructureSignalItem[] = [];
   const completedLog: Array<{
     sig: StructureSignalItem;
@@ -393,8 +412,8 @@ export function analyzeCandleSignals(
     const locRsi = rsiArr[i];
 
     // Current external trend snapshots never alter historical candidates.
-    const barHtfTrend = hourlyTrends.findLast((t) => t.availableAt <= barCloseTime)?.trend ?? null;
-    const barM15Trend = quarterHourTrends.findLast((t) => t.availableAt <= barCloseTime)?.trend ?? null;
+    const barHtfTrend = trendAt(hourlyTrends, barCloseTime, timeframeMs('1h'));
+    const barM15Trend = trendAt(quarterHourTrends, barCloseTime, timeframeMs('15m'));
 
     const upperWick = c.high - Math.max(c.open, c.close);
     const lowerWick = Math.min(c.open, c.close) - c.low;
@@ -564,7 +583,7 @@ export function analyzeCandleSignals(
           locE9! > locE21! &&
           c.low <= fvg.high &&
           c.low >= fvg.low - 0.2 * locAtr &&
-          c.close > fvg.low &&
+          (v2 ? c.close > fvg.high : c.close > fvg.low) &&
           c.close > c.open &&
           closePosBuy >= 0.6 &&
           (!Number.isFinite(locRsi) || (locRsi! >= 42 && locRsi! <= 67))
@@ -593,7 +612,7 @@ export function analyzeCandleSignals(
           locE9! < locE21! &&
           c.high >= fvg.low &&
           c.high <= fvg.high + 0.2 * locAtr &&
-          c.close < fvg.high &&
+          (v2 ? c.close < fvg.low : c.close < fvg.high) &&
           c.close < c.open &&
           closePosSell >= 0.6 &&
           (!Number.isFinite(locRsi) || (locRsi! >= 33 && locRsi! <= 58))
@@ -645,7 +664,7 @@ export function analyzeCandleSignals(
         minLow2 <= locE9! + 0.15 * locAtr &&
         minLow2 >= locE21! - 0.35 * locAtr &&
         c.close > prev.high &&
-        c.close >= p5High - 0.15 * locAtr &&
+        (v2 ? c.close > p5High : c.close >= p5High - 0.15 * locAtr) &&
         closePosBuy >= 0.68 &&
         (!Number.isFinite(locRsi) || (locRsi! >= 45 && locRsi! <= 66));
 
@@ -659,7 +678,7 @@ export function analyzeCandleSignals(
         maxHigh2 >= locE9! - 0.15 * locAtr &&
         maxHigh2 <= locE21! + 0.35 * locAtr &&
         c.close < prev.low &&
-        c.close <= p5Low + 0.15 * locAtr &&
+        (v2 ? c.close < p5Low : c.close <= p5Low + 0.15 * locAtr) &&
         closePosSell >= 0.68 &&
         (!Number.isFinite(locRsi) || (locRsi! >= 34 && locRsi! <= 55));
 
@@ -700,13 +719,25 @@ export function analyzeCandleSignals(
 
     if (found) {
       const priorAtr = atrArr[i - 1];
-      const quality = assessCandleQuality(candles, i, found.side, priorAtr,
-        foundTrigger === 'FVG_RETEST' || foundTrigger === 'ENGULFING_BOS', tfMs);
+      const continuation = foundTrigger === 'FVG_RETEST' || foundTrigger === 'ENGULFING_BOS';
+      const quality = assessCandleQuality(candles, i, found.side, priorAtr, continuation, tfMs);
       if (!quality.allowed) {
         if (i === lastIdx) latestRejection = quality.reasons;
         continue;
       }
-      if (opts.confirmSweeps && foundTrigger === 'LIQUIDITY_SWEEP' && !confirmedSweep) {
+      if (v2 && continuation) {
+        const trend = found.side === 'BUY' ? 'UP' : 'DOWN';
+        if (barHtfTrend !== trend || barM15Trend !== trend) {
+          if (i === lastIdx) latestRejection = ['Continuation needs aligned closed 15M and 1H trends'];
+          continue;
+        }
+        found.reasons.push('Continuation confirmed by both the closed 15M and 1H trends');
+      }
+      // An aligned sweep already has multi-timeframe support. For other sweeps,
+      // wait for follow-through, so the extra candle does not delay every entry.
+      const sweepNeedsConfirmation = opts.confirmSweeps || (v2 &&
+        (barHtfTrend !== (found.side === 'BUY' ? 'UP' : 'DOWN') || barM15Trend !== barHtfTrend));
+      if (sweepNeedsConfirmation && foundTrigger === 'LIQUIDITY_SWEEP' && !confirmedSweep) {
         pendingSweep = found;
         const level = found.side === 'BUY' ? c.high : c.low;
         if (i === lastIdx) latestRejection = [
@@ -718,15 +749,21 @@ export function analyzeCandleSignals(
       if (barHtfTrend) found.reasons.push(`Closed 1H candle trend at entry: ${barHtfTrend}`);
       if (barM15Trend) found.reasons.push(`Closed 15M candle trend at entry: ${barM15Trend}`);
       // Opposing Order Block wall clearance check: never buy straight into an unmitigated Bearish OB ceiling (or sell into Bullish OB floor)
+      const wallClearance = found.slDistance * (v2 ? 1 : 0.65);
       const blockedByWall =
         found.side === 'BUY'
-          ? activeObs.some((z) => z.side === 'BEARISH' && z.low > found!.entry && z.low - found!.entry < found!.slDistance * 0.65)
-          : activeObs.some((z) => z.side === 'BULLISH' && z.high < found!.entry && found!.entry - z.high < found!.slDistance * 0.65);
-      if (blockedByWall) continue;
+          ? activeObs.some((z) => z.side === 'BEARISH' && (v2 ? z.high >= found!.entry : z.low > found!.entry)
+            && z.low - found!.entry < wallClearance)
+          : activeObs.some((z) => z.side === 'BULLISH' && (v2 ? z.low <= found!.entry : z.high < found!.entry)
+            && found!.entry - z.high < wallClearance);
+      if (blockedByWall) {
+        if (v2 && i === lastIdx) latestRejection = ['Opposing order block is too close to the entry'];
+        continue;
+      }
 
       // Apply chronological lessons learned ONLY from trades that finished before bar i
       const pastCompleted = completedLog.filter((item) => item.closedIdx < i);
-      const lp = buildLearningProfile(pastCompleted, candles, blockedByLearning);
+      const lp = buildLearningProfile(pastCompleted, candles, blockedByLearning, !v2);
       const rawConf = found.confidence;
 
       const isCounterH1 =
@@ -752,7 +789,7 @@ export function analyzeCandleSignals(
       if (adaptedConf < 74) continue;
 
       found.confidence = adaptedConf;
-      if (isDualAligned) found.reasons.push('HTF + MTF trend aligned with trade direction (+4% conf)');
+      if (isDualAligned) found.reasons.push('Higher timeframes align with the signal (+4 score points)');
       if (lp.extraSlAtrBuffer > 0) {
         const extra = r2(lp.extraSlAtrBuffer * locAtr);
         const newSlDist = r2(Math.max(found.slDistance, Math.min(Math.max(8.5, locAtr * 2.6), found.slDistance + extra)));
@@ -776,7 +813,7 @@ export function analyzeCandleSignals(
     }
   }
 
-  const finalLearning = buildLearningProfile(completedLog, candles, blockedByLearning);
+  const finalLearning = buildLearningProfile(completedLog, candles, blockedByLearning, !v2);
   recentSignals.reverse(); // newest first
 
   const activeLocked = recentSignals.find((s) => s.outcome === 'OPEN' || s.outcome === 'TP1');
@@ -814,7 +851,9 @@ export function analyzeCandleSignals(
       `Watching Bullish OB below (${structure.nearestBelow.low.toFixed(2)}–${structure.nearestBelow.high.toFixed(2)}) for a clean BUY bounce`,
     );
   }
-  waitReasons.push('One-by-one rule active: bot waits for a confirmed closed-candle setup (≥74% confidence) and will not spam.');
+  waitReasons.push(v2
+    ? 'Waiting for a confirmed setup on closed candles. Minimum setup score is 74/100.'
+    : 'One-by-one rule active: bot waits for a confirmed closed-candle setup (≥74% confidence) and will not spam.');
 
   return {
     timeframe: tf,

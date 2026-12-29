@@ -71,6 +71,7 @@ export function createEngine(
     fetchFn?: typeof fetch;
     paperFilePath?: string | null;
     paperStartBalance?: number;
+    marketDataOnly?: boolean;
   } = {},
 ): Engine {
   const bus = createSignalBus(50);
@@ -250,7 +251,7 @@ export function createEngine(
         }
         safeEach(contextL, (l) => l(ctx));
 
-        if (ctx.guard.allowed && tick.time - closed.time < 2 * timeframeMs(cfg.timeframe)) {
+        if (!deps.marketDataOnly && ctx.guard.allowed && tick.time - closed.time < 2 * timeframeMs(cfg.timeframe)) {
           const m15 = aggregateCandles(m5, '15m', true);
           const h1 = aggregateCandles(m5, '1h', true);
           const tier1NewsToday = calendarSource

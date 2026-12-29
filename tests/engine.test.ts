@@ -99,6 +99,23 @@ describe('engine', () => {
     assert.equal(sig.side, 'BUY');
     assert.equal(sig.status, 'OPEN');
 
+    const market = makeFakeFeed(hist);
+    let marketNow = orStart + 900_000;
+    const analyzerEngine = createEngine(cfg, {
+      feed: market.feed, dxy: null, calendar, now: () => marketNow, marketDataOnly: true,
+    });
+    await analyzerEngine.start();
+    try {
+      market.emit({ time: marketNow, bid: 3704, ask: 3704, price: 3704 });
+      market.emit({ time: orStart + 1_000_000, bid: 3707, ask: 3707, price: 3707 });
+      marketNow = fakeNow;
+      market.emit({ time: marketNow, bid: 3707, ask: 3707, price: 3707 });
+      assert.equal(analyzerEngine.getChartData?.('5m').candles.at(-1)?.close, 3707);
+      assert.equal(analyzerEngine.bus.history().length, 0);
+    } finally {
+      analyzerEngine.stop();
+    }
+
     // Hit TP1 (3715 + 10 = 3725) -> signal_update TP1
     emit({ time: fakeNow + 10_000, bid: sig.tp1, ask: sig.tp1, price: sig.tp1 });
     assert.equal(updates.length, 1);

@@ -177,7 +177,7 @@ interface Env {
 /** Returns null (and the skip reason) if the sandbox blocks loopback sockets. */
 async function setup(): Promise<{ env: Env | null; reason?: string }> {
   const dir = await mkdtemp(join(tmpdir(), 'xau-pub-'));
-  await writeFile(join(dir, 'index.html'), '<html>hello-dashboard</html>');
+  await writeFile(join(dir, 'analyzer.html'), '<html>hello-analyzer</html>');
   await writeFile(join(dir, 'manifest.webmanifest'), '{"name":"XAUUSD Signals"}');
   let port: number;
   try {
@@ -231,10 +231,12 @@ test('server: routes, errors, path traversal', async (t) => {
     let r = await raw(env.port, '/');
     assert.equal(r.status, 200);
     assert.match(String(r.headers['content-type']), /text\/html/);
-    assert.ok(r.body.includes('hello-dashboard'));
+    assert.ok(r.body.includes('hello-analyzer'));
 
     r = await raw(env.port, '/index.html');
     assert.equal(r.status, 200);
+    assert.match(r.body, /hello-analyzer/);
+    assert.equal((await raw(env.port, '/analyzer')).body, r.body);
 
     r = await raw(env.port, '/manifest.webmanifest');
     assert.equal(r.status, 200);
@@ -270,7 +272,7 @@ test('server: routes, errors, path traversal', async (t) => {
     ]) {
       const x = await raw(env.port, p);
       assert.ok(x.status === 403 || x.status === 404 || x.status === 400, `${p} -> ${x.status}`);
-      assert.ok(!x.body.includes('hello-dashboard') || p === '/');
+      assert.ok(!x.body.includes('hello-analyzer') || p === '/');
       assert.ok(!x.body.includes('"name": "xau-signals"'));
     }
     assert.equal((await raw(env.port, '/%zz')).status, 400);

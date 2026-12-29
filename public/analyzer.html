@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#060a12">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>XAUUSDc Structure Signal Analyzer</title>
+<title>XAUUSDc Structure Signal Analyzer v2.0</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <style>
 :root{
@@ -63,7 +63,7 @@ a{color:inherit;text-decoration:none}
 .wrap{max-width:1480px;margin:0 auto;padding:12px 12px calc(var(--nav-h) + 18px + env(safe-area-inset-bottom))}
 @media(min-width:980px){.wrap{padding:14px 16px 26px}}
 
-/* Layout (Exact same sleek structure as main page) */
+/* Analyzer layout */
 .grid{display:block}
 @media(min-width:980px){
   .grid{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:14px;align-items:start}
@@ -140,6 +140,16 @@ canvas{width:100%;height:100%;display:block;cursor:crosshair}
 .entry-guard.GOOD{border-color:var(--up);background:var(--up-bg);color:var(--up)}
 .entry-guard.BETTER{border-color:var(--cyan);background:var(--cyan-bg);color:var(--cyan)}
 .entry-guard.LATE{border-color:var(--dn);background:var(--dn-bg);color:var(--dn)}
+.plan-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:9px 0}
+.plan-summary div{padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--bg2);font-size:11px;color:var(--mut)}
+.plan-summary b{display:block;color:var(--tx);font-size:13px;font-variant-numeric:tabular-nums}
+.btn:disabled{cursor:default;opacity:.5}
+.btn[hidden]{display:none}
+.reset-dialog{max-width:min(390px,calc(100vw - 28px));color:var(--tx);border:1px solid var(--bd);border-radius:14px;background:var(--card);padding:18px}
+.reset-dialog::backdrop{background:rgba(0,0,0,.6)}
+.reset-dialog h2{margin:0 0 6px;font-size:17px}
+.reset-dialog .cfield{margin:12px 0}
+.reset-dialog .actions{display:flex;justify-content:flex-end;gap:8px}
 
 .rprog{margin:0 0 9px;padding:8px 10px;border-radius:9px;background:var(--card2);border:1px solid var(--bd);font-size:11.5px}
 .rprog-top{display:flex;justify-content:space-between;font-weight:800;margin-bottom:5px;font-variant-numeric:tabular-nums}
@@ -230,27 +240,26 @@ details.hist-wrap[open] summary{margin-bottom:12px}
   <div class="brand">
     <div class="logo">⚡</div>
     <div>
-      <div class="btitle"><span id="sym">XAUUSDc</span> Structure Signal Analyzer</div>
-      <div class="bsub">Zero-Lookahead Candle Structure · OB, 8-Bar Sweeps, Trend FVG &amp; Pullback BOS</div>
+      <div class="btitle"><span id="sym">XAUUSDc</span> Structure Signal Analyzer v2.0</div>
+      <div class="bsub">5M entries with 15M and 1H trend checks</div>
     </div>
   </div>
 
   <div class="price-hero">
     <span id="price">––</span>
-    <span id="chg"></span>
+    <span id="chg" title="Change from the first loaded candle on this timeframe"></span>
   </div>
 
   <div class="tb-right">
-    <a href="/" class="pill gold">← Main Day Trader</a>
     <button type="button" class="pill" id="refreshBtn">↻ Refresh</button>
-    <span class="pill ok" id="livePill"><span class="dot"></span><span id="liveTxt">Live</span></span>
+    <span class="pill" id="livePill" role="status"><span class="dot"></span><span id="liveTxt">Connecting</span></span>
     <button type="button" class="icon-btn" id="themeBtn" title="Toggle Dark/Light">◐</button>
   </div>
 </header>
 
 <div class="wrap">
   <main class="grid">
-    <!-- LEFT: SAME SLEEK CANDLE STRUCTURE CHART -->
+    <!-- Market structure chart -->
     <section class="pane active" data-pane="chart">
       <div class="chart-card">
         <div class="chart-bar">
@@ -293,7 +302,7 @@ details.hist-wrap[open] summary{margin-bottom:12px}
       <div class="stack">
         <div class="card">
           <div class="ctitle">
-            <h2>🎯 Available to Trade NOW</h2>
+            <h2>🎯 5M Entry Plan</h2>
             <span class="sub" id="updatedAt">Auto-updating</span>
           </div>
           <div id="signalBody"><div class="sub">Analyzing current candle position…</div></div>
@@ -301,35 +310,36 @@ details.hist-wrap[open] summary{margin-bottom:12px}
 
         <div class="card">
           <div class="ctitle">
+            <h2>💰 Paper Trading</h2>
+            <button type="button" class="btn" id="resetPaperBtn" hidden>Reset paper account</button>
+          </div>
+          <div id="paperBody"><div class="sub">Loading the paper account…</div></div>
+        </div>
+
+        <div class="card">
+          <div class="ctitle">
             <h2>🧮 MT5 Lot &amp; Profit Calculator</h2>
-            <span class="sub">Exness Cent</span>
+            <button type="button" class="btn" id="useSetupStop" disabled>Use setup stop</button>
           </div>
           <div class="calc-inputs">
             <div class="cfield"><label for="cBal">Balance ($)</label><input id="cBal" type="number" step="1" min="1" value="20"></div>
             <div class="cfield"><label for="cRisk">Risk (%)</label><input id="cRisk" type="number" step="0.5" min="0.1" max="10" value="1"></div>
-            <div class="cfield"><label for="cSl">SL Dist ($)</label><input id="cSl" type="number" step="0.5" min="0.5" value="4.5"></div>
+            <div class="cfield"><label for="cSl">SL Dist ($)</label><input id="cSl" type="number" step="0.01" min="0.01" value="4.5"></div>
           </div>
           <div class="calc-out">
             <button type="button" class="cout" id="cLotsBtn" data-copy="0.02" data-label="Calc Lots">
               <span>MT5 Lots (Tap)</span>
               <b style="color:var(--gold)" id="cLots">0.02</b>
             </button>
-            <div class="cout"><span>Max Loss</span><b style="color:var(--dn)" id="cLoss">-$0.09</b></div>
-            <div class="cout"><span>TP2 Profit (1.8R)</span><b style="color:var(--up)" id="cProf">+$0.16</b></div>
+            <div class="cout"><span>Estimated Stop Loss</span><b style="color:var(--dn)" id="cLoss">−</b></div>
+            <div class="cout"><span>Target at 1.8R</span><b style="color:var(--up)" id="cProf">−</b></div>
           </div>
+          <div class="sub" id="calcNote">Manual estimate before spread and fees.</div>
         </div>
 
         <div class="card">
           <div class="ctitle">
-            <h2>💰 $20 Real Today Record (1-Day)</h2>
-            <button type="button" class="btn" id="resetPaperBtn" title="Reset today's $20 paper record">↺ Reset $20</button>
-          </div>
-          <div id="paperBody"><div class="sub">Starting at $20.00 — recording real live signals today only…</div></div>
-        </div>
-
-        <div class="card">
-          <div class="ctitle">
-            <h2>🧠 Bot SL Mistake Memory</h2>
+            <h2>🧠 Historical Stop-Loss Review</h2>
             <span class="pill" id="learnBadge">0 SLs</span>
           </div>
           <div id="learnBody"><div class="sub">Learning from completed trades…</div></div>
@@ -341,7 +351,7 @@ details.hist-wrap[open] summary{margin-bottom:12px}
     <section class="pane" data-pane="recent">
       <div class="card">
         <div class="ctitle">
-          <h2>📜 Real Signal History (TP / SL Results Only)</h2>
+          <h2>📜 Historical Candle Replay</h2>
           <span class="pill" id="recentCount">0 completed</span>
         </div>
         <div id="recentList"><div class="sub">No completed TP / SL signals yet on this timeframe.</div></div>
@@ -349,7 +359,7 @@ details.hist-wrap[open] summary{margin-bottom:12px}
     </section>
   </main>
 
-  <div class="disclaimer">Separate Candle-Structure Analyzer (fires more often than Main Day Trader; does NOT affect your main Proven-Edge Telegram alerts). Mechanical analysis only — not financial advice.</div>
+  <div class="disclaimer">Paper trades use simulated fills. Verify the current quote and spread in MT5 before placing a manual trade.</div>
 </div>
 
 <nav class="bnav" aria-label="Mobile Navigation">
@@ -358,6 +368,16 @@ details.hist-wrap[open] summary{margin-bottom:12px}
   <button type="button" class="ntab" data-tab="recent"><span class="ni">📜</span><span>Recent</span></button>
 </nav>
 <div id="toast">Copied</div>
+
+<dialog class="reset-dialog" id="paperResetDialog" aria-labelledby="paperResetTitle">
+  <form id="paperResetForm">
+    <h2 id="paperResetTitle">Reset paper account</h2>
+    <p class="sub">This clears paper trades, open positions, and entry pauses.</p>
+    <div class="cfield"><label for="paperResetToken">Owner token</label><input id="paperResetToken" type="password" autocomplete="off" required></div>
+    <p id="paperResetError" class="sub" role="status"></p>
+    <div class="actions"><button type="button" id="paperResetCancel" class="btn">Cancel</button><button type="submit" id="paperResetConfirm" class="btn">Reset</button></div>
+  </form>
+</dialog>
 
 <script>
 (function(){
@@ -412,20 +432,31 @@ function calcLotsFor(slDist){
   var rPct=Math.max(0.1,parseFloat($('cRisk').value)||1);
   var cs=riskCfg.contractSize||1;
   var riskUsd=bal*(rPct/100);
-  var lots=Math.max(0.01,Math.floor((riskUsd/(Math.max(0.5,slDist)*cs))*100)/100);
-  return {lots:lots,riskUsd:lots*Math.max(0.5,slDist)*cs,rPct:rPct};
+  var step=riskCfg.volumeStep||0.01,min=riskCfg.minLot||0.01;
+  var rounded=Math.floor(riskUsd/(slDist*cs*step)+1e-9)*step;
+  var lots=Math.max(min,Math.min(riskCfg.maxLot||50,rounded));
+  return {lots:lots,riskUsd:lots*slDist*cs,allowed:lots*slDist*cs<=riskUsd+1e-8};
 }
 function updateCalc(){
-  var sl=Math.max(0.5,parseFloat($('cSl').value)||4.5);
+  var sl=Math.max(0.01,parseFloat($('cSl').value)||4.5);
   localStorage.setItem('calcBal',String(parseFloat($('cBal').value)||10));
   localStorage.setItem('calcRisk',String(parseFloat($('cRisk').value)||1));
   var res=calcLotsFor(sl);
-  $('cLots').textContent=res.lots.toFixed(2);
-  $('cLotsBtn').setAttribute('data-copy',res.lots.toFixed(2));
-  $('cLoss').textContent='-$'+res.riskUsd.toFixed(2);
-  $('cProf').textContent='+$'+(res.riskUsd*1.8).toFixed(2);
+  $('cLots').textContent=res.allowed?formatLots(res.lots):'–';
+  $('cLotsBtn').disabled=!res.allowed;
+  if(res.allowed)$('cLotsBtn').setAttribute('data-copy',formatLots(res.lots));
+  else $('cLotsBtn').removeAttribute('data-copy');
+  $('cLoss').textContent=res.allowed?'-$'+res.riskUsd.toFixed(2):'–';
+  $('cProf').textContent=res.allowed?'+$'+(res.riskUsd*1.8).toFixed(2):'–';
+  $('calcNote').textContent=res.allowed?'Manual estimate before spread and fees.':'Minimum lot exceeds this risk budget.';
 }
-['cBal','cRisk','cSl'].forEach(function(id){$(id).addEventListener('input',function(){updateCalc();renderSignal()})});
+function formatLots(lots){return lots.toFixed(4).replace(/(\.\d{2})0{2}$|0$/,'$1')}
+['cBal','cRisk','cSl'].forEach(function(id){$(id).addEventListener('input',updateCalc)});
+$('useSetupStop').addEventListener('click',function(){
+  var setup=getDisplayedSetup();
+  if(!setup||!setup.checkedQuote)return;
+  $('cSl').value=setup.slDistance.toFixed(2);updateCalc();
+});
 updateCalc();
 
 /* Chart Controls */
@@ -445,7 +476,19 @@ function getDisplayedSetup(){
       if(analysis.recentSignals[i].id===selectedSigId)return analysis.recentSignals[i];
     }
   }
-  return analysis.activeSetup;
+  var setup=analysis.activeSetup,check=analysis.entryCheck;
+  if(!setup||!check)return setup;
+  return Object.assign({},setup,{
+    entry:check.entry,triggerEntry:setup.entry,checkedQuote:true,
+    slDistance:Math.abs(check.entry-setup.stopLoss)
+  });
+}
+
+function getChartSetup(){
+  var setup=getDisplayedSetup();
+  if(setup&&(setup.checkedQuote||selectedSigId))return setup;
+  var pos=viewTf==='5m'&&structurePaper&&structurePaper.openPosition;
+  return pos?Object.assign({},pos,{time:Math.floor(pos.openedAt/300000)*300000,paper:true}):null;
 }
 
 function renderTop(){
@@ -471,10 +514,12 @@ function renderTop(){
 
 function renderSignal(){
   var box=$('signalBody');
+  $('useSetupStop').disabled=true;
   if(!analysis){box.innerHTML='<div class="sub">Loading…</div>';return}
   var setup=getDisplayedSetup();
   var isPreview=!!(selectedSigId&&setup&&(!analysis.activeSetup||setup.id!==analysis.activeSetup.id));
-  var check=!isPreview&&analysis.entryCheck;
+  var check=setup&&setup.checkedQuote&&analysis.entryCheck;
+  $('useSetupStop').disabled=!check;
   var action=setup?setup.side:analysis.action;
   var conf=setup?setup.confidence:analysis.confidence;
   var title=isPreview?'Signal history':setup&&setup.outcome==='TP1'?'Tracking TP1':setup?((setup.side==='BUY'?'🟢 BUY ':'🔴 SELL ')+symbol):'⏳ WAIT / NEUTRAL';
@@ -482,13 +527,17 @@ function renderSignal(){
   var reasons=setup?setup.reasons:analysis.reasons;
 
   var html='<div class="call-head '+esc(action)+'"><div><div class="call-side">'+esc(title)+'</div><div class="sub">'+esc(sub)+'</div></div>'+
-    '<span class="conf-pill">'+conf+'/100 score</span></div>';
+    (setup?'<span class="conf-pill">'+conf+'/100 score</span>':'')+'</div>';
+  if(check){
+    html+='<div class="plan-summary"><div>Checked quote<b>'+fmt(check.entry)+'</b></div><div>Trigger close<b>'+fmt(setup.triggerEntry)+'</b></div>'+
+      '<div>Net TP2<b>'+fmt(check.netRR,2)+'R</b></div></div>';
+  }
 
   // Automatic Late-Entry Guard (compares Live Price vs Entry so beginner never chases!)
   if(setup&&analysis.price!==null){
     var liveP=analysis.price;
-    var towardTp=setup.side==='BUY'?(liveP-setup.entry):(setup.entry-liveP); // positive = ran toward profit, negative = better pullback
-    var gCls='GOOD',gLbl='Entry checks passed',gHint='Quote '+fmt(liveP)+' ? Signal '+fmt(setup.entry);
+    var towardTp=setup.side==='BUY'?(liveP-setup.entry):(setup.entry-liveP);
+    var gCls='GOOD',gLbl='Entry checks passed',gHint='Stop distance $'+fmt(setup.slDistance);
     if(isPreview){
       gCls='LATE';gLbl='Historical signal';gHint='Tracking status '+(setup.outcome||'CLOSED');
     }else if(setup.outcome==='TP1'){
@@ -498,7 +547,7 @@ function renderSignal(){
     }
     html+='<div class="entry-guard '+gCls+'"><span>'+gLbl+'</span><span>'+esc(gHint)+'</span></div>';
 
-    if(!isPreview&&(setup.outcome==='OPEN'||setup.outcome==='TP1')&&setup.slDistance>0){
+    if(!isPreview&&!check&&setup.outcome==='TP1'&&setup.slDistance>0){
       var curR=towardTp/setup.slDistance;
       var pct=Math.max(2,Math.min(98,((curR+1)/(1+(setup.rr||1.8)))*100));
       var toTp1=setup.side==='BUY'?(setup.tp1-liveP):(liveP-setup.tp1);
@@ -511,16 +560,17 @@ function renderSignal(){
     }
   }
 
-  html+='<div class="why-box"><b>Why the candles say '+esc(action)+' here:</b><ul>'+
+  html+='<div class="why-box"><b>'+(setup?'Setup checks':'Why entry is on hold')+'</b><ul>'+
     reasons.map(function(r){return '<li>'+esc(r)+'</li>'}).join('')+'</ul></div>';
 
   if(setup&&check){
     var sz=check.sizing;
     var quote=check.entry;
     var slPts=Math.round(Math.abs(quote-setup.stopLoss)/(riskCfg.pointSize||0.01));
-    var copyAll=setup.side+' '+symbol+' | Lots '+sz.lots.toFixed(2)+' | Entry '+quote.toFixed(2)+' | SL '+setup.stopLoss.toFixed(2)+' | TP1 '+setup.tp1.toFixed(2)+' | TP2 '+setup.tp2.toFixed(2);
+    var lotText=formatLots(sz.lots);
+    var copyAll=setup.side+' '+symbol+' | Lots '+lotText+' | Entry '+quote.toFixed(2)+' | SL '+setup.stopLoss.toFixed(2)+' | TP1 '+setup.tp1.toFixed(2)+' | TP2 '+setup.tp2.toFixed(2);
     html+='<div class="rows">'+
-      '<button type="button" class="crow lots" data-copy="'+sz.lots.toFixed(2)+'" data-label="Lots"><div class="crow-l"><span class="crow-name">1. Volume (Lots)</span><span class="crow-hint">Risks $'+sz.riskUsd.toFixed(2)+' including estimated costs</span></div><div class="crow-r"><span class="crow-val">'+sz.lots.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
+      '<button type="button" class="crow lots" data-copy="'+lotText+'" data-label="Lots"><div class="crow-l"><span class="crow-name">1. Volume (Lots)</span><span class="crow-hint">Risks $'+sz.riskUsd.toFixed(2)+' including estimated costs</span></div><div class="crow-r"><span class="crow-val">'+lotText+'</span><span class="copy-tag">Copy</span></div></button>'+
       '<button type="button" class="crow" data-copy="'+quote.toFixed(2)+'" data-label="Entry"><div class="crow-l"><span class="crow-name">2. Entry Price</span><span class="crow-hint">Verify live MT5 quote</span></div><div class="crow-r"><span class="crow-val">'+quote.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
       '<button type="button" class="crow sl" data-copy="'+setup.stopLoss.toFixed(2)+'" data-label="Stop Loss"><div class="crow-l"><span class="crow-name">3. Stop Loss (SL)</span><span class="crow-hint">'+slPts+' pts ($'+Math.abs(quote-setup.stopLoss).toFixed(2)+')</span></div><div class="crow-r"><span class="crow-val">'+setup.stopLoss.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
       '<button type="button" class="crow tp" data-copy="'+setup.tp1.toFixed(2)+'" data-label="TP1"><div class="crow-l"><span class="crow-name">4. Take Profit 1</span><span class="crow-hint">Close 50%, move SL to Entry</span></div><div class="crow-r"><span class="crow-val">'+setup.tp1.toFixed(2)+'</span><span class="copy-tag">Copy</span></div></button>'+
@@ -528,7 +578,7 @@ function renderSignal(){
     '</div>'+
     '<button type="button" class="copy-all" data-copy="'+esc(copyAll)+'" data-label="Structure Setup">📋 Copy All Numbers</button>';
   }else if(setup){
-    html+='<div class="why-box">Original entry '+fmt(setup.entry)+' ? SL '+fmt(setup.stopLoss)+' ? TP1 '+fmt(setup.tp1)+' ? TP2 '+fmt(setup.tp2)+'</div>';
+    html+='<div class="why-box">Entry '+fmt(setup.entry)+' · SL '+fmt(setup.stopLoss)+' · TP1 '+fmt(setup.tp1)+' · TP2 '+fmt(setup.tp2)+'</div>';
     if(isPreview)html+='<button type="button" class="btn" id="backLiveSig" style="width:100%;margin-top:8px">↩ Back to Live Current Analysis</button>';
   }
   box.innerHTML=html;
@@ -543,20 +593,22 @@ function fmtUsdSigned(n){
 function renderPaper(){
   var box=$('paperBody'),p=structurePaper;
   if(!box)return;
-  if(!p){box.innerHTML='<div class="sub">Waiting for live $20 account…</div>';return}
+  if(!p){box.innerHTML='<div class="sub">Waiting for the paper account…</div>';return}
   var col=p.netProfitUsd>0?'var(--up)':(p.netProfitUsd<0?'var(--dn)':'var(--tx)');
   var pctSgn=p.netProfitPct>=0?'+':'';
-  var html='<div class="sub" style="margin-bottom:6px">Real running $20 balance (no daily reset) · Trade log: <b>'+esc(p.dayKey)+'</b> (1 day)</div>'+
+  var html='<div class="sub" style="margin-bottom:6px">Simulated fills from live prices · <b>'+esc(p.dayKey)+'</b> (GMT+7)</div>'+
     '<div class="calc-out" style="margin-top:0">'+
       '<div class="cout"><span>Equity</span><b>$'+p.equity.toFixed(2)+'</b></div>'+
       '<div class="cout"><span>Total Profit</span><b style="color:'+col+'">'+fmtUsdSigned(p.netProfitUsd)+' ('+pctSgn+p.netProfitPct.toFixed(1)+'%)</b></div>'+
-      '<div class="cout"><span>Today Log</span><b>'+p.tradesCount+(p.tradesCount?' ('+p.wins+'W/'+p.losses+'L)':'')+'</b></div>'+
+      '<div class="cout"><span>Today’s Stops</span><b>'+p.stopLosses+' / '+p.tradesCount+' closed</b></div>'+
     '</div>';
+  if(p.entryLock)html+='<div class="why-box" role="status">'+esc(p.entryLock)+'</div>';
   if(p.openPosition){
     var pos=p.openPosition;
     var fc=pos.floatingPnlUsd>=0?'var(--up)':'var(--dn)';
     html+='<div style="margin-top:8px;padding:7px 9px;border-radius:8px;background:var(--cyan-bg);border:1px solid var(--bd);display:flex;justify-content:space-between;font-size:12px">'+
-      '<span><b>LIVE '+esc(pos.side)+'</b> ('+pos.remainingLots.toFixed(2)+'L'+(pos.tp1Hit?' · TP1 locked':'')+')</span>'+
+      '<span><b>PAPER '+esc(pos.side)+'</b> ('+formatLots(pos.remainingLots)+'L'+(pos.tp1Hit?' · TP1 reached':'')+')'+
+        '<br><span class="sub">Entry '+fmt(pos.entry)+' · SL '+fmt(pos.stopLoss)+' · TP2 '+fmt(pos.tp2)+'</span></span>'+
       '<span style="color:'+fc+';font-weight:800">'+fmtUsdSigned(pos.floatingPnlUsd)+'</span></div>';
   }
   if(p.todayTrades&&p.todayTrades.length){
@@ -564,19 +616,34 @@ function renderPaper(){
       var tc=tr.pnlUsd>0?'var(--up)':'var(--dn)';
       var t=new Date(tr.closedAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
       return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;border-radius:8px;background:var(--bg2);border:1px solid var(--bd);font-size:11.5px">'+
-        '<span>#'+(p.todayTrades.length-idx)+' <b>'+esc(tr.side)+'</b> '+esc(tr.label)+' · <b>'+esc(tr.status)+'</b> <span class="sub">'+t+'</span></span>'+
+        '<div><span>#'+(p.todayTrades.length-idx)+' <b>'+esc(tr.side)+'</b> '+esc(tr.label)+' · <b>'+esc(tr.status)+'</b> <span class="sub">'+t+'</span></span>'+
+        (tr.status==='SL'?'<div class="sub">Entry '+fmt(tr.entry)+' · Stop '+fmt(tr.initialStopLoss)+' · Best move +'+fmt(tr.bestR,2)+'R</div>':'')+'</div>'+
         '<span style="font-weight:800;color:'+tc+'">'+fmtUsdSigned(tr.pnlUsd)+' <span class="sub">($'+tr.balanceAfter.toFixed(2)+')</span></span></div>';
     }).join('')+'</div>';
   }else if(!p.openPosition){
-    html+='<div class="sub" style="margin-top:8px;text-align:center">0 trades recorded today. Balance carries over day to day; only this daily list clears each new day.</div>';
+    html+='<div class="sub" style="margin-top:8px;text-align:center">No paper trades closed today.</div>';
   }
   box.innerHTML=html;
 }
-var rpb=$('resetPaperBtn');
-if(rpb)rpb.addEventListener('click',function(){
-  fetch('/api/structure-paper/reset',{method:'POST'}).then(function(r){return r.json()}).then(function(p){
-    if(p){structurePaper=p;renderPaper();showToast('Today $20 record reset')}
-  }).catch(function(){});
+var resetDialog=$('paperResetDialog'),resetForm=$('paperResetForm');
+$('resetPaperBtn').addEventListener('click',function(){
+  $('paperResetError').textContent='';resetForm.reset();resetDialog.showModal();
+});
+$('paperResetCancel').addEventListener('click',function(){resetDialog.close()});
+resetDialog.addEventListener('close',function(){resetForm.reset()});
+resetForm.addEventListener('submit',async function(event){
+  event.preventDefault();
+  var input=$('paperResetToken'),confirm=$('paperResetConfirm'),error=$('paperResetError');
+  confirm.disabled=true;error.textContent='';
+  try{
+    var response=await fetch('/api/structure-paper/reset',{
+      method:'POST',headers:{Authorization:'Bearer '+input.value.trim()},signal:AbortSignal.timeout(5500)
+    });
+    if(!response.ok){error.textContent=response.status===401?'Owner token was rejected.':'Paper reset is unavailable.';return}
+    structurePaper=await response.json();resetDialog.close();renderPaper();redraw();fetchAnalysis(false);
+    showToast('Paper account reset');
+  }catch(err){error.textContent='Could not confirm the reset. Refresh the analyzer to check the account.'}
+  finally{input.value='';confirm.disabled=false}
 });
 
 function renderLearning(){
@@ -652,13 +719,13 @@ function draw(){
   if(!candles.length){cx.fillStyle=cTx;cx.font='600 13px system-ui';cx.textAlign='center';cx.fillText('Loading Gold candles…',W/2,H/2);return}
 
   var visN=Math.min(barCount,candles.length),end=Math.max(visN,candles.length-panOffset),start=Math.max(0,end-visN);
-  var vis=candles.slice(start,end),ms=analysis?analysis.structure:null,act=getDisplayedSetup();
+  var vis=candles.slice(start,end),ms=analysis?analysis.structure:null,act=getChartSetup();
   var padL=10,padR=74,padT=20,padB=28,cw=W-padL-padR,ch=H-padT-padB;
 
   var lo=Infinity,hi=-Infinity;
   for(var i=0;i<vis.length;i++){if(vis[i].low<lo)lo=vis[i].low;if(vis[i].high>hi)hi=vis[i].high}
   if(showOb&&ms&&ms.orderBlocks){ms.orderBlocks.forEach(function(ob){if(ob.low<lo&&lo-ob.low<24)lo=ob.low;if(ob.high>hi&&ob.high-hi<24)hi=ob.high})}
-  if(act){lo=Math.min(lo,act.stopLoss,act.tp2);hi=Math.max(hi,act.stopLoss,act.tp2)}
+  if(act){lo=Math.min(lo,act.entry,act.stopLoss,act.tp2);hi=Math.max(hi,act.entry,act.stopLoss,act.tp2)}
   if(!(hi>lo)){hi+=2;lo-=2}
   var mg=(hi-lo)*0.12;lo-=mg;hi+=mg;
   var yOf=function(p){return padT+(hi-p)/(hi-lo)*ch};
@@ -716,18 +783,22 @@ function draw(){
   // Active / Previewed Structure Signal Overlay
   if(act){
     var yE=yOf(act.entry),ySL=yOf(act.stopLoss),yT1=yOf(act.tp1),yT2=yOf(act.tp2);
-    cx.fillStyle='rgba(16,214,138,.11)';cx.fillRect(padL,Math.min(yE,yT2),cw,Math.abs(yT2-yE));
-    cx.fillStyle='rgba(255,77,109,.11)';cx.fillRect(padL,Math.min(yE,ySL),cw,Math.abs(ySL-yE));
+    var planStart=vis.findIndex(function(bar){return bar.time>=act.time});
+    var planX=planStart<0?W-padR:Math.max(padL,xOf(planStart)-step/2),planWidth=W-padR-planX;
+    cx.fillStyle='rgba(16,214,138,.11)';cx.fillRect(planX,Math.min(yE,yT2),planWidth,Math.abs(yT2-yE));
+    cx.fillStyle='rgba(255,77,109,.11)';cx.fillRect(planX,Math.min(yE,ySL),planWidth,Math.abs(ySL-yE));
     var rTag=function(y,col,txt){
       cx.setLineDash([4,4]);cx.strokeStyle=col;cx.lineWidth=1.2;
-      cx.beginPath();cx.moveTo(padL,Math.round(y)+0.5);cx.lineTo(W-padR,Math.round(y)+0.5);cx.stroke();cx.setLineDash([]);
+      cx.beginPath();cx.moveTo(planX,Math.round(y)+0.5);cx.lineTo(W-padR,Math.round(y)+0.5);cx.stroke();cx.setLineDash([]);
       cx.fillStyle=col;cx.beginPath();cx.roundRect(W-padR+2,y-9,padR-5,18,4);cx.fill();
       cx.fillStyle='#06101c';cx.font='800 10px system-ui';cx.textAlign='center';cx.fillText(txt,W-padR+(padR-3)/2,y+3.5);
     };
-    rTag(yT2,cUp,'T2 '+act.tp2.toFixed(1));
-    rTag(yT1,cCyan,'T1 '+act.tp1.toFixed(1));
-    rTag(ySL,cDn,'SL '+act.stopLoss.toFixed(1));
-    $('sigStrip').innerHTML='<b style="color:'+(act.side==='BUY'?'var(--up)':'var(--dn)')+'">'+act.side+' '+fmt(act.entry)+' · SL '+fmt(act.stopLoss)+' · TP2 '+fmt(act.tp2)+'</b>';
+    rTag(yT2,cUp,'T2 '+fmt(act.tp2));
+    rTag(yT1,cCyan,'T1 '+fmt(act.tp1));
+    rTag(ySL,cDn,'SL '+fmt(act.stopLoss));
+    if(Math.abs(yE-ySL)>18)rTag(yE,cCyan,'E '+fmt(act.entry));
+    var planLabel=act.paper?'Paper':act.checkedQuote?'Checked':'Replay';
+    $('sigStrip').innerHTML='<b style="color:'+(act.side==='BUY'?'var(--up)':'var(--dn)')+'">'+planLabel+' '+act.side+' '+fmt(act.entry)+' · SL '+fmt(act.stopLoss)+' · TP2 '+fmt(act.tp2)+'</b>';
   }else{$('sigStrip').textContent=''}
 
   // Candlesticks
@@ -807,12 +878,14 @@ window.addEventListener('resize',redraw);
 
 /* Fetch Live Analysis */
 var requestId=0;
+var pendingRequest=null;
 function fetchAnalysis(resetSel){
   var current=++requestId;
-  if(resetSel){analysis=null;renderSignal()}
-  if(resetSel)selectedSigId=null;
-  fetch('/api/structure-signal?tf='+encodeURIComponent(viewTf),{signal:AbortSignal.timeout(5500)})
-    .then(function(r){return r.json()})
+  if(pendingRequest)pendingRequest.abort();
+  pendingRequest=new AbortController();
+  if(resetSel){analysis=null;candles=[];selectedSigId=null;renderSignal();redraw()}
+  fetch('/api/structure-signal?tf='+encodeURIComponent(viewTf),{signal:AbortSignal.any([pendingRequest.signal,AbortSignal.timeout(5500)])})
+    .then(function(r){if(!r.ok)throw Error('Analyzer unavailable');return r.json()})
     .then(function(d){
       if(current!==requestId)return;
       symbol=d.symbol||symbol;
@@ -820,16 +893,20 @@ function fetchAnalysis(resetSel){
       candles=d.candles||[];
       analysis=d.analysis||null;
       if(d.structurePaper)structurePaper=d.structurePaper;
-      $('livePill').className='pill ok';$('liveTxt').textContent='Live';
-      var setup=getDisplayedSetup();
-      if(setup&&!selectedSigId){$('cSl').value=setup.slDistance.toFixed(1);updateCalc()}
+      $('resetPaperBtn').hidden=d.paperResetEnabled!==true;
+      var quote=d.quote||{};
+      $('livePill').className=quote.fresh?(quote.source==='spot'?'pill ok':'pill gold'):'pill bad';
+      $('liveTxt').textContent=quote.fresh?(quote.source==='sim'?'Simulation':quote.source==='futures'?'Futures quote':'Live spot'):quote.connected?'Quote delayed':'Waiting for feed';
+      updateCalc();
       renderTop();renderSignal();renderPaper();renderLearning();renderRecent();redraw();
     })
     .catch(function(){
       if(current!==requestId)return;
       analysis=null;
+      $('useSetupStop').disabled=true;
       $('signalBody').textContent='Quote unavailable. Waiting for the next update.';
-      $('livePill').className='pill bad';$('liveTxt').textContent='Offline'});
+      $('livePill').className='pill bad';$('liveTxt').textContent='Offline';redraw();
+    }).finally(function(){if(current===requestId)pendingRequest=null});
 }
 
 document.querySelectorAll('.tf-btn').forEach(function(b){
@@ -839,10 +916,11 @@ document.querySelectorAll('.tf-btn').forEach(function(b){
     fetchAnalysis(true);
   });
 });
-$('refreshBtn').addEventListener('click',function(){fetchAnalysis(false);showToast('Refreshed '+viewTf.toUpperCase()+' analysis')});
+$('refreshBtn').addEventListener('click',function(){fetchAnalysis(false)});
 
 fetchAnalysis(true);
-setInterval(function(){fetchAnalysis(false)},6000);
+setInterval(function(){if(!document.hidden&&!pendingRequest)fetchAnalysis(false)},6000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)fetchAnalysis(false)});
 })();
 </script>
 </body>

@@ -1,7 +1,7 @@
 {
-  "name": "XAUUSD Signals",
-  "short_name": "XAU Signals",
-  "description": "Mobile-first XAUUSD day-trading signal copilot for MT5",
+  "name": "XAUUSD Structure Signal Analyzer",
+  "short_name": "XAU Analyzer",
+  "description": "Gold market structure, entry checks and paper trading",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0b0e14",

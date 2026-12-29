@@ -2,20 +2,14 @@ import { setDefaultResultOrder } from 'node:dns';
 import { networkInterfaces } from 'node:os';
 import { loadConfig, readEnvFile } from './config.ts';
 import { ensureNodeProxyRelaunch } from './proxy.ts';
-import { createWeeklyAuditScheduler, runWeeklyAudit } from './weeklyAudit.ts';
 import { createAiBriefScheduler, generateAiGoldBrief } from './aiBrief.ts';
 import { createEngine } from './engine.ts';
 import { createServer } from './server.ts';
 import {
-  createSubscribers,
   createTelegramCommands,
-  createTelegramNotifier,
   formatNewsList,
   sendTelegramText,
 } from './notifiers/telegram.ts';
-import { createConsoleNotifier } from './notifiers/console.ts';
-import { createLogNotifier } from './notifiers/log.ts';
-import type { Notifier } from './types.ts';
 
 const VIRTUAL_IFACE = /vmware|vmnet|virtualbox|vbox|vethernet|wsl|hyper-v|docker|tailscale|zerotier|loopback/i;
 
@@ -58,37 +52,18 @@ async function main(): Promise<void> {
   process.on('uncaughtException', (err) => {
     console.error('[uncaughtException]', err?.message ?? String(err));
   });
-  ensureNodeProxyRelaunch(readEnvFile());
-  const cfg = loadConfig();
+  const envFile = readEnvFile();
+  ensureNodeProxyRelaunch(envFile);
+  const configured = loadConfig();
+  const cfg = { ...configured, timeframe: '5m' as const };
   for (const w of cfg.warnings) {
     console.warn(`[config] WARNING: ${w}`);
   }
-
-  const engine = createEngine(cfg, { paperFilePath: 'logs/paper-account.json' });
-
-  const subscribers = createSubscribers(process.env.TELEGRAM_SUBSCRIBERS_FILE || 'logs/telegram-subscribers.json');
-  const notifiers: Notifier[] = [createConsoleNotifier(), createLogNotifier(cfg.logFile)];
-  if (cfg.telegramToken && cfg.telegramChatId) {
-    notifiers.push(
-      createTelegramNotifier(cfg.telegramToken, cfg.telegramChatId, fetch, {
-        publicUrl: cfg.publicUrl,
-        subscribers,
-      }),
-    );
+  if (configured.timeframe !== cfg.timeframe) {
+    console.warn(`[config] Analyzer entries use 5m candles. Configured ${configured.timeframe} is available to offline tools.`);
   }
 
-  for (const n of notifiers) {
-    engine.bus.subscribe((s) => runSafely(n.name, () => n.notify(s)));
-    if (n.notifyUpdate) {
-      const onUpdate = n.notifyUpdate.bind(n);
-      engine.onSignalUpdate((s) => runSafely(n.name, () => onUpdate(s)));
-    }
-  }
-
-  const runAuditReport = async (): Promise<string> => {
-    const res = await runWeeklyAudit(cfg, { fallbackCandles: engine.getState().candles, news: engine.getNewsEvents?.() });
-    return res.reportHtml;
-  };
+  const engine = createEngine(cfg, { marketDataOnly: true });
 
   const runAiBrief = cfg.geminiApiKey
     ? async (): Promise<string> =>
@@ -103,14 +78,12 @@ async function main(): Promise<void> {
   const tgCommands =
     cfg.telegramToken && cfg.telegramChatId
       ? createTelegramCommands({
-          subscribers,
           token: cfg.telegramToken,
           chatId: cfg.telegramChatId,
+          marketInfoOnly: true,
           getState: () => engine.getState(),
           getNewsEvents: () => engine.getNewsEvents?.() ?? [],
-          runAudit: runAuditReport,
           runBrief: runAiBrief,
-          resetPaper: (bal) => engine.resetPaperAccount!(bal),
           newsCurrencies: cfg.newsCurrencies,
           newsImpacts: cfg.newsImpacts,
         })
@@ -129,36 +102,26 @@ async function main(): Promise<void> {
       : null;
   aiBriefScheduler?.start();
 
-  const weeklyAudit =
-    cfg.telegramToken && cfg.telegramChatId
-      ? createWeeklyAuditScheduler({
-          onAudit: async () => {
-            const report = await runAuditReport();
-            await sendTelegramText(cfg.telegramToken!, cfg.telegramChatId!, report);
-          },
-        })
-      : null;
-  weeklyAudit?.start();
-
-  const server = createServer(engine, cfg, undefined, '0.0.0.0');
+  const server = createServer(engine, cfg, undefined, '0.0.0.0', {
+    paperResetToken: process.env.STRUCTURE_PAPER_RESET_TOKEN ?? envFile.STRUCTURE_PAPER_RESET_TOKEN,
+  });
   await server.listen();
 
   const lanUrls = getLanUrls(cfg.port);
   const phoneUrls = lanUrls.filter((u) => !u.virtual);
   const shownUrls = phoneUrls.length > 0 ? phoneUrls : lanUrls;
-  console.log(`XAUUSD signals running (feed: ${cfg.feed}, symbol: ${cfg.symbol}, tf: ${cfg.timeframe})`);
-  console.log(`Dashboard (PC):    http://localhost:${cfg.port}`);
+  console.log(`Structure Signal Analyzer running (feed: ${cfg.feed}, symbol: ${cfg.symbol}, tf: ${cfg.timeframe})`);
+  console.log(`Analyzer (PC):    http://localhost:${cfg.port}`);
   for (const u of shownUrls) {
-    console.log(`Dashboard (Phone): ${u.url}  (${u.name})`);
+    console.log(`Analyzer (Phone): ${u.url}  (${u.name})`);
   }
-  console.log(`Notifiers: ${notifiers.map((n) => n.name).join(', ')}`);
   console.log('DISCLAIMER: Signals only, not financial advice. Verify price on MT5 before entering.');
 
   await engine.start();
 
   if (cfg.telegramToken && cfg.telegramChatId) {
     const dashUrl = cfg.publicUrl || shownUrls[0]?.url;
-    const linkLine = dashUrl ? `\nDashboard (Wi-Fi): ${escHtml(dashUrl)}` : '';
+    const linkLine = dashUrl ? `\nAnalyzer: ${escHtml(dashUrl)}` : '';
     const newsSummary = formatNewsList(
       engine.getNewsEvents?.() ?? [],
       cfg.newsCurrencies,
@@ -213,7 +176,6 @@ async function main(): Promise<void> {
     console.log('\nShutting down...');
     try {
       aiBriefScheduler?.stop();
-      weeklyAudit?.stop();
       tgCommands?.stop();
       engine.stop();
       await server.close();

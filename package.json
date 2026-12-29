@@ -1,6 +1,6 @@
 {
   "name": "xau-signals",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Real-time XAUUSD trading signal system (alerts only, no execution)",

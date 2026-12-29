@@ -289,6 +289,7 @@ export function formatNewsList(
 export function createTelegramCommands(opts: {
   token: string;
   chatId: string;
+  marketInfoOnly?: boolean;
   subscribers?: Subscribers;
   getState: () => AppState;
   getNewsEvents?: () => NewsEvent[];
@@ -310,6 +311,12 @@ export function createTelegramCommands(opts: {
   async function handleCommand(text: string, replyId: string): Promise<void> {
     const cmd = text.trim().split(/\s+/)[0]?.split('@')[0]?.toLowerCase();
     const owner = replyId === String(opts.chatId);
+    if (opts.marketInfoOnly && cmd !== '/status' && cmd !== '/news' && !(owner && cmd === '/brief')) {
+      const brief = owner && opts.runBrief ? '\n/brief - AI Gold briefing' : '';
+      await sendTelegramText(opts.token, replyId,
+        `<b>Structure Analyzer commands</b>\n/status - market status\n/news - upcoming events${brief}\nOpen the web analyzer for entries and paper trades.`, fetchFn);
+      return;
+    }
     if (!owner && !['/status', '/news', '/last'].includes(cmd)) {
       const subscribed = cmd === '/start' || cmd === '/subscribe';
       if (subscribed || cmd === '/stop') opts.subscribers?.set(replyId, subscribed);

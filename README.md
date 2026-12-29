@@ -1,6 +1,6 @@
-# XAUUSD Signals (Mobile Copilot for MT5)
+# XAUUSD Structure Signal Analyzer
 
-Real-time gold (**XAUUSD**) day-trading **signal copilot** built for traders executing manually on **MT5 Mobile**.
+Gold market structure, checked 5M entries, and paper trading for manual MT5 workflows. Open `/` to use the analyzer. Existing `/analyzer` links open the same screen.
 Zero npm dependencies, Node 24+ native TypeScript.
 
 > ⚠️ **Signals only, not financial advice.** No orders are ever placed automatically. Always verify the live price and spread on your MT5 chart before entering.
@@ -16,8 +16,8 @@ node src/main.ts
 
 On startup, the console prints both your local URL and your Wi-Fi LAN URL(s), for example:
 ```text
-Dashboard (local): http://localhost:3000
-Dashboard (LAN):   http://192.168.1.25:3000
+Analyzer (PC):    http://localhost:3000
+Analyzer (Phone): http://192.168.1.25:3000
 ```
 
 ## Opening on Your Phone (Same Wi-Fi)
@@ -31,26 +31,14 @@ Dashboard (LAN):   http://192.168.1.25:3000
 
 ---
 
-## Telegram Bot Setup (Recommended for Phone Alerts)
+## Optional Telegram Market Updates
 
 1. Open [@BotFather](https://t.me/BotFather) on Telegram, send `/newbot`, and copy the bot token.
 2. Open your new bot and send it one message (e.g. `hi`).
 3. Visit `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in a browser and copy your `chat.id`.
 4. Add `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` (and optionally `PUBLIC_URL=http://<YOUR_LAN_IP>:3000`) to `.env`, then restart.
 
-### Private Telegram chats
-
-Anyone who messages the bot privately can use `/status`, `/news`, `/last` and `/help`. Send `/start` to subscribe to new signals and trade updates, or `/stop` to unsubscribe. The configured `TELEGRAM_CHAT_ID` retains owner commands and detailed sizing. Other groups are ignored.
-
-Subscriber chat IDs are stored in `logs/telegram-subscribers.json`. Set `TELEGRAM_SUBSCRIBERS_FILE` to a persistent file path to retain signups across host filesystem replacements. If the file disappears, subscribers can send `/start` again.
-
-### Telegram Features
-- **MT5-ready signal cards**: Entry, SL (with points), TP1 (close 50% & move SL to BE), TP2, Lots, Risk $, R:R, Regime, DXY verdict, Expiry, and Warnings.
-- **Live trade updates**: Automatic messages when virtual tracking hits `TP1`, `TP2`, `SL`, `BE`, or `EXPIRED`.
-- **Bot commands**:
-  - `/status` — live price, feed, session, regime, news lock/next event, daily risk, latest signal
-  - `/last` — full card for the most recent signal
-  - `/help` — command list
+Telegram supports `/status` and `/news` in private chats and `/brief` for the configured owner when AI briefings are enabled. Entry plans, copy controls, and paper trades are in the web analyzer. The application uses the shared engine for market data, with the former Day Trader strategies available in offline tools.
 
 ---
 
@@ -142,6 +130,22 @@ The live engine, chart and historical audits skip new setups when any part of th
 
 ### Live entry checks
 
-The analyzer accepts a new entry for one bar after the trigger closes. It requires a quote received within 60 seconds, a passing market guard and no directional DXY veto. The entry panel uses the configured account and current daily risk percentage. The separate paper tracker sizes against its own balance on M5 candle closes. Both include the quoted spread or a $0.25 estimate in the stop budget and net TP2 ratio. The alert engine and its backtest skip trades whose minimum lot exceeds the risk budget.
+The analyzer accepts a new entry for one bar after the trigger closes. It requires a quote timestamp within 60 seconds, a passing market guard and no directional DXY veto. V2 waits when the quote has moved at least halfway from the trigger close to the stop. The chart and copy controls use the same checked quote. The paper tracker sizes against its own balance on M5 candle closes. Both include the quoted spread or a $0.25 estimate in the stop budget and net TP2 ratio.
 
 Use `node src/candleAudit.ts tests/fixtures/yahoo-gc-5m.json 0.3 --confirm-sweeps` to compare an experimental second-candle confirmation against the default replay. This experiment applies only to historical analysis. The replay evaluates candle setups independently of live quote freshness, account limits and external filters.
+
+### Analyzer v2.0
+
+Live 5M continuation entries require alignment from completed 15M and 1H bars. An FVG retest must close beyond the far edge in the entry direction. A pullback BOS must close past the previous five-bar extreme. Sweeps without alignment on both higher timeframes need the next 5M close to hold the sweep extreme and follow through. Entries need at least one initial risk distance of clearance from an opposing order block. The analyzer keeps its structural stops and disables automatic widening based on past wick losses.
+
+Starting at the second full paper stop-out in a GMT+7 day, each full stop-out pauses new entries for an hour or until midnight, whichever comes first. The configured daily paper loss limit pauses entries until midnight. Open positions continue updating during pauses. The paper tracker shows each stop-out's original entry and stop, along with how far price went in the trade's favor. Paper state is held in memory and a server restart or manual reset clears it. The 15M and 1H tabs show chart and replay context.
+
+Manual paper resets are disabled by default. Set `STRUCTURE_PAPER_RESET_TOKEN` to a long random token in the server environment to enable the owner reset dialog. The token is sent only with a reset request. Use the dialog over HTTPS or on localhost.
+
+Compare v1 and v2 on the same candles with the same minimum reward-to-risk check after costs. V2 also applies the stricter quote-distance check.
+
+```bash
+node src/candleAudit.ts tests/fixtures/yahoo-gc-5m.json 0.3 --compare
+```
+
+The comparison reports closed trades, full stops, net return and drawdown in units of the initial risk (R). It uses next-bar opens, conservative treatment of ambiguous candle paths, and a 50% partial exit at TP1. It includes the v2 stop cooldown. Account sizing, live quotes and actual fills are evaluated separately from this replay.

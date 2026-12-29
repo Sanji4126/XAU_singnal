@@ -38,6 +38,7 @@ export function buildLearningProfile(
   }>,
   candles: Candle[],
   blockedByLearning = 0,
+  allowWickBuffer = true,
 ): LearningProfile {
   const mistakes: MistakeLesson[] = [];
   let quickWickSls = 0;
@@ -107,7 +108,7 @@ export function buildLearningProfile(
   }
 
   // Compute adaptive protections
-  const extraSlAtrBuffer = recent.length >= 8 && quickWickSls >= 3 ? 0.25 : 0;
+  const extraSlAtrBuffer = allowWickBuffer && recent.length >= 8 && quickWickSls >= 3 ? 0.25 : 0;
   const counterTrendPenalty = recent.length >= 8 && counterTrendSls >= 3 ? 8 : 0;
 
   const patternAdjustments: Record<string, number> = {};

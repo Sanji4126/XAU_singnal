@@ -1,33 +1,49 @@
-import type { Candle, RiskConfig, Side, SignalStatus } from './types.ts';
+import type { RiskConfig, Side } from './types.ts';
 import type { CandleSignalItem } from './structureSignals.ts';
 import { positionSize } from './risk.ts';
 
 const r2 = (x: number): number => Math.round(x * 100) / 100;
 const r3 = (x: number): number => Math.round(x * 1000) / 1000;
 
-export function checkStructureEntry(
-  setup: CandleSignalItem, entry: number, balance: number, risk: RiskConfig,
-  spread = 0.25, minRR = 1.5,
+export const STRUCTURE_STOP_PAUSE_THRESHOLD = 2;
+export const STRUCTURE_STOP_PAUSE_MS = 60 * 60_000;
+export const STRUCTURE_MAX_ADVERSE_MOVE_R = 0.5;
+
+export function checkStructureQuote(
+  setup: CandleSignalItem, entry: number, spread: number, minRR: number,
+  maxAdverseMoveR = STRUCTURE_MAX_ADVERSE_MOVE_R,
 ) {
   const direction = setup.side === 'BUY' ? 1 : -1;
   const distance = direction * (entry - setup.stopLoss);
   const first = direction * (setup.tp1 - entry);
   const final = direction * (setup.tp2 - entry);
-  const budget = balance * risk.riskPct / 100;
   const reject = (reason: string) => ({ allowed: false as const, reason });
-  if (![entry, distance, first, final, spread, budget].every(Number.isFinite) ||
+  if (![entry, distance, first, final, spread, minRR, setup.slDistance].every(Number.isFinite) ||
+      setup.slDistance <= 0 ||
       entry <= 0 || distance <= 0 || first <= 0 || final <= first || spread < 0) {
     return reject('Quote outside the entry range');
   }
-  if (direction * (setup.entry - entry) >= setup.slDistance * 0.85) {
-    return reject('Quote too close to the original stop');
+  if (direction * (setup.entry - entry) >= setup.slDistance * maxAdverseMoveR) {
+    return reject('Price has moved too far toward the stop since the setup closed');
   }
   const netRR = (final - spread) / (distance + spread);
   if (netRR < minRR) return reject(`After costs, TP2 offers ${netRR.toFixed(2)}R. Minimum ${minRR}R`);
+  return { allowed: true as const, direction, distance, netRR };
+}
+
+export function checkStructureEntry(
+  setup: CandleSignalItem, entry: number, balance: number, risk: RiskConfig,
+  spread = 0.25, minRR = 1.5,
+) {
+  const quote = checkStructureQuote(setup, entry, spread, minRR);
+  if (!quote.allowed) return quote;
+  const { direction, distance, netRR } = quote;
+  const budget = balance * risk.riskPct / 100;
+  if (!Number.isFinite(budget) || budget <= 0) return { allowed: false as const, reason: 'No valid risk budget' };
   // Include the round-trip cost in the loss budget while preserving the chart stop.
   const sizing = positionSize(entry, setup.stopLoss - direction * spread, budget, risk);
   if (sizing.overRisk || sizing.lots * risk.contractSize * (distance + spread) > budget + 1e-8) {
-    return reject('Minimum lot exceeds the risk budget including spread');
+    return { allowed: false as const, reason: 'Minimum lot exceeds the risk budget including spread' };
   }
   return { allowed: true as const, sizing, netRR, entry, spread };
 }
@@ -38,6 +54,7 @@ export interface StructurePaperPosition {
   side: Side;
   openedAt: number;
   entry: number;
+  initialStopLoss: number;
   stopLoss: number;
   tp1: number;
   tp2: number;
@@ -48,6 +65,8 @@ export interface StructurePaperPosition {
   realizedPnlUsd: number;
   floatingPnlUsd: number;
   lastPrice: number;
+  bestPrice: number;
+  worstPrice: number;
 }
 
 export interface StructurePaperTrade {
@@ -57,7 +76,10 @@ export interface StructurePaperTrade {
   openedAt: number;
   closedAt: number;
   entry: number;
+  initialStopLoss: number;
   exitPrice: number;
+  bestR: number;
+  worstR: number;
   lots: number;
   status: 'TP2' | 'BE' | 'SL';
   pnlUsd: number;
@@ -76,6 +98,8 @@ export interface StructurePaperSnapshot {
   tradesCount: number;
   wins: number;
   losses: number;
+  stopLosses: number;
+  entryLock: string | null;
   winRatePct: number;
   startedAt: number;
   openPosition: StructurePaperPosition | null;
@@ -112,6 +136,7 @@ export function createStructurePaperTracker(opts: {
   risk: RiskConfig;
   defaultSpreadUsd?: number;
   minRR?: number;
+  stopPauseThreshold?: number;
   now?: () => number;
 }): StructurePaperTracker {
   const nowFn = opts.now ?? (() => Date.now());
@@ -126,10 +151,24 @@ export function createStructurePaperTracker(opts: {
   let dayStartBalance = defaultStart;
   let wins = 0;
   let losses = 0;
+  let stopLosses = 0;
+  let lastStopAt = 0;
   let startedAt = nowFn();
   let openPosition: StructurePaperPosition | null = null;
   let todayTrades: StructurePaperTrade[] = [];
   const seenIds = new Set<string>();
+
+  function entryLock(now: number): string | null {
+    if (opts.stopPauseThreshold === undefined) return null;
+    if (r2(balance - dayStartBalance) <= -dayStartBalance * opts.risk.dailyLossLimitPct / 100) {
+      return `Daily paper loss limit reached. Entries resume at midnight GMT+7.`;
+    }
+    const remainingMs = lastStopAt + STRUCTURE_STOP_PAUSE_MS - now;
+    if (stopLosses >= opts.stopPauseThreshold && remainingMs > 0) {
+      return `Entries paused after ${stopLosses} stop-loss exits today. ${Math.ceil(remainingMs / 60_000)} min remaining.`;
+    }
+    return null;
+  }
 
   const fullReset = (newBal: number, now: number): void => {
     dayKey = localDayKeyGmt7(now);
@@ -138,6 +177,8 @@ export function createStructurePaperTracker(opts: {
     dayStartBalance = r2(newBal);
     wins = 0;
     losses = 0;
+    stopLosses = 0;
+    lastStopAt = 0;
     startedAt = now;
     openPosition = null;
     todayTrades = [];
@@ -155,6 +196,8 @@ export function createStructurePaperTracker(opts: {
       dayStartBalance = balance;
       wins = 0;
       losses = 0;
+      stopLosses = 0;
+      lastStopAt = 0;
       todayTrades = [];
     }
   };
@@ -180,6 +223,8 @@ export function createStructurePaperTracker(opts: {
       tradesCount,
       wins,
       losses,
+      stopLosses,
+      entryLock: entryLock(now),
       winRatePct,
       startedAt,
       openPosition: openPosition ? { ...openPosition } : null,
@@ -200,6 +245,7 @@ export function createStructurePaperTracker(opts: {
       }
       if (seenIds.has(setup.id)) return;
       if (openPosition) return; // strict 1 live trade at a time
+      if (entryLock(now)) return;
       if (balance <= 0.1) return;
 
       const entry = price ?? setup.entry;
@@ -216,6 +262,7 @@ export function createStructurePaperTracker(opts: {
         side: setup.side,
         openedAt: now,
         entry,
+        initialStopLoss: setup.stopLoss,
         stopLoss: setup.stopLoss,
         tp1: setup.tp1,
         tp2: setup.tp2,
@@ -226,6 +273,8 @@ export function createStructurePaperTracker(opts: {
         realizedPnlUsd: r2(-spreadCostUsd),
         floatingPnlUsd: 0,
         lastPrice: entry,
+        bestPrice: entry,
+        worstPrice: entry,
       };
     },
 
@@ -235,17 +284,18 @@ export function createStructurePaperTracker(opts: {
 
       const pos = openPosition;
       pos.lastPrice = price;
-
-      const hitSL = pos.side === 'BUY' ? price <= pos.stopLoss : price >= pos.stopLoss;
-      const hitTP2 = pos.side === 'BUY' ? price >= pos.tp2 : price <= pos.tp2;
-      const hitTP1 = !pos.tp1Hit && (pos.side === 'BUY' ? price >= pos.tp1 : price <= pos.tp1);
-
-      if (hitSL) {
-        const exitPrice = pos.stopLoss;
-        const legPnl = calcPnl(pos.side, pos.entry, exitPrice, pos.remainingLots, cs);
+      const direction = pos.side === 'BUY' ? 1 : -1;
+      const favorable = direction * (price - pos.entry);
+      if (favorable > direction * (pos.bestPrice - pos.entry)) pos.bestPrice = price;
+      if (favorable < direction * (pos.worstPrice - pos.entry)) pos.worstPrice = price;
+      const recordExit = (status: StructurePaperTrade['status'], exitPrice: number, legPnl: number): void => {
         const totalPnl = r2(pos.realizedPnlUsd + legPnl);
+        const initialRisk = Math.abs(pos.entry - pos.initialStopLoss);
         balance = r2(balance + legPnl);
-        const status: 'BE' | 'SL' = pos.tp1Hit ? 'BE' : 'SL';
+        if (status === 'SL') {
+          stopLosses += 1;
+          lastStopAt = now;
+        }
         if (totalPnl > 0) wins += 1;
         else if (totalPnl < 0) losses += 1;
         todayTrades.unshift({
@@ -255,13 +305,26 @@ export function createStructurePaperTracker(opts: {
           openedAt: pos.openedAt,
           closedAt: now,
           entry: pos.entry,
+          initialStopLoss: pos.initialStopLoss,
           exitPrice: r2(exitPrice),
+          bestR: r2(direction * (pos.bestPrice - pos.entry) / initialRisk),
+          worstR: r2(direction * (pos.worstPrice - pos.entry) / initialRisk),
           lots: pos.initialLots,
           status,
           pnlUsd: totalPnl,
           balanceAfter: balance,
         });
         openPosition = null;
+      };
+
+      const hitSL = pos.side === 'BUY' ? price <= pos.stopLoss : price >= pos.stopLoss;
+      const hitTP2 = pos.side === 'BUY' ? price >= pos.tp2 : price <= pos.tp2;
+      const hitTP1 = !pos.tp1Hit && (pos.side === 'BUY' ? price >= pos.tp1 : price <= pos.tp1);
+
+      if (hitSL) {
+        const exitPrice = pos.stopLoss;
+        const legPnl = calcPnl(pos.side, pos.entry, exitPrice, pos.remainingLots, cs);
+        recordExit(pos.tp1Hit ? 'BE' : 'SL', exitPrice, legPnl);
         return;
       }
 
@@ -274,24 +337,7 @@ export function createStructurePaperTracker(opts: {
         } else {
           legPnl = calcPnl(pos.side, pos.entry, pos.tp2, pos.remainingLots, cs);
         }
-        const totalPnl = r2(pos.realizedPnlUsd + legPnl);
-        balance = r2(balance + legPnl);
-        if (totalPnl > 0) wins += 1;
-        else if (totalPnl < 0) losses += 1;
-        todayTrades.unshift({
-          id: pos.id,
-          label: pos.label,
-          side: pos.side,
-          openedAt: pos.openedAt,
-          closedAt: now,
-          entry: pos.entry,
-          exitPrice: r2(pos.tp2),
-          lots: pos.initialLots,
-          status: 'TP2',
-          pnlUsd: totalPnl,
-          balanceAfter: balance,
-        });
-        openPosition = null;
+        recordExit('TP2', pos.tp2, legPnl);
         return;
       }
 
